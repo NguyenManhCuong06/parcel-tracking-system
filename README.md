@@ -4,67 +4,69 @@ Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điể
 
 ## Kiến trúc hệ thống
 
-```
-Operator Client -> Tracking API -> Database
-                         |
-                         | Event
-                         v
-                      RabbitMQ -> Notification Service -> Customer Client
+```mermaid
+graph TB
+    subgraph "Operator Side"
+        OC[Operator Console App]
+    end
+
+    subgraph "Customer Side"
+        CC[Customer Console App]
+    end
+
+    subgraph "Tracking API Service"
+        API[Tracking API<br/>Minimal API]
+        DB[(PostgreSQL)]
+    end
+
+    subgraph "Message Broker"
+        RMQ[RabbitMQ<br/>Exchange: shipment.events]
+    end
+
+    subgraph "Notification Service"
+        NS[Notification Service<br/>Consumer + SignalR Hub]
+    end
+
+    OC -->|REST| API
+    API -->|SQL| DB
+    API -->|Publish Event| RMQ
+    RMQ -->|Consume| NS
+    NS -->|SignalR Push| CC
+    CC -->|REST| API
+    CC -->|SignalR WSS| NS
 ```
 
 ## Công nghệ sử dụng
 
 - **Language**: C# / .NET 10
 - **API**: ASP.NET Core Minimal API
-- **Message Broker**: RabbitMQ
-- **Database**: PostgreSQL (planned)
+- **Database**: PostgreSQL 16
+- **Message Broker**: RabbitMQ 3.13
+- **Real-time**: SignalR
 - **Containerization**: Docker & Docker Compose
 
-## Cấu trúc dự án (dự kiến)
+## Cấu trúc dự án
 
 ```
 ParcelTrackingSystem/
 ├── src/
+│   ├── Shared/                 # Shared models, DTOs, events
 │   ├── Tracking.Api/           # Minimal API service
-│   ├── Notification.Service/   # Notification consumer service
-│   └── Shared/                 # Shared models, DTOs, events
+│   ├── Notification.Service/   # Notification consumer + SignalR
+│   ├── Operator.Client/        # Operator Console App
+│   └── Customer.Client/        # Customer Console App
 ├── docker-compose.yml
+├── .env.example
 ├── .gitignore
 └── README.md
 ```
 
-## API Endpoints
-
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| POST | /shipments | Tạo bưu gửi mới |
-| GET | /shipments/{trackingCode} | Tra cứu trạng thái hiện tại |
-| POST | /shipments/{trackingCode}/events | Cập nhật sự kiện/trạng thái |
-| GET | /shipments/{trackingCode}/history | Tra cứu lịch sử hành trình |
-
-## Trạng thái bưu gửi
-
-- `Created` - Đã tạo
-- `InTransit` - Đang vận chuyển
-- `AtHub` - Tại trung tâm
-- `Delivered` - Đã giao
-- `Failed` - Thất bại
-
-## Yêu cầu hệ thống
+## Yêu cầu môi trường
 
 - .NET 10 SDK
 - Docker & Docker Compose
-- RabbitMQ (chạy qua Docker)
-
-## Chạy dự án
-
-```bash
-# Build và chạy tất cả services
-docker-compose up --build
-
-# Chạy ở background
-docker-compose up -d --build
-```
+- PostgreSQL 16 (chạy qua Docker)
+- RabbitMQ 3.13 (chạy qua Docker)
 
 ## Cấu hình môi trường
 
@@ -74,7 +76,187 @@ Tạo file `.env` từ mẫu:
 cp .env.example .env
 ```
 
-Sau đó chỉnh sửa các giá trị phù hợp với môi trường local.
+Chỉnh sửa các giá trị phù hợp:
+
+```env
+POSTGRES_PASSWORD=your_password
+RABBITMQ_DEFAULT_PASS=your_password
+```
+
+## Build và chạy
+
+### Cách 1: Docker Compose (khuyến nghị)
+
+```bash
+# Build và chạy tất cả services
+docker compose up --build
+
+# Chạy ở background
+docker compose up -d --build
+
+# Xem logs
+docker compose logs -f
+```
+
+### Cách 2: Chạy trực tiếp (Development)
+
+```bash
+# Terminal 1: PostgreSQL + RabbitMQ
+docker compose up -d postgres rabbitmq
+
+# Terminal 2: Tracking API
+cd src/Tracking.Api
+dotnet run
+
+# Terminal 3: Notification Service
+cd src/Notification.Service
+dotnet run
+
+# Terminal 4: Operator Client
+cd src/Operator.Client
+dotnet run
+
+# Terminal 5: Customer Client
+cd src/Customer.Client
+dotnet run
+```
+
+## API Endpoints
+
+| Method | Endpoint | Mô tả | Auth |
+|--------|----------|-------|------|
+| POST | /shipments | Tạo bưu gửi mới | Không |
+| GET | /shipments/{trackingCode} | Tra cứu trạng thái hiện tại | Không |
+| POST | /shipments/{trackingCode}/events | Cập nhật sự kiện/trạng thái | Không |
+| GET | /shipments/{trackingCode}/history | Tra cứu lịch sử hành trình | Không |
+| GET | /health | Health check | Không |
+
+### Ví dụ API
+
+#### Tạo bưu gửi mới
+
+```bash
+curl -X POST http://localhost:8080/shipments \
+  -H "Content-Type: application/json" \
+  -d '{
+    "senderName": "Nguyễn Văn A",
+    "senderPhone": "0901234567",
+    "senderAddress": "123 Đường ABC, Quận 1, TP.HCM",
+    "receiverName": "Trần Thị B",
+    "receiverPhone": "0907654321",
+    "receiverAddress": "456 Đường XYZ, Quận 3, TP.HCM",
+    "description": "Hàng dễ vỡ"
+  }'
+```
+
+Response:
+```json
+{
+  "trackingCode": "PKG-20261128-A1B2C3D4",
+  "status": "Created",
+  "currentLocation": "123 Đường ABC, Quận 1, TP.HCM",
+  "createdAt": "2026-11-28T10:00:00Z",
+  "sender": { "name": "Nguyễn Văn A" },
+  "receiver": { "name": "Trần Thị B" }
+}
+```
+
+#### Cập nhật trạng thái
+
+```bash
+curl -X POST http://localhost:8080/shipments/PKG-20261128-A1B2C3D4/events \
+  -H "Content-Type: application/json" \
+  -d '{
+    "location": "Hub TP.HCM",
+    "status": "AtHub",
+    "description": "Đã đến hub phân phối TP.HCM"
+  }'
+```
+
+#### Tra cứu trạng thái
+
+```bash
+curl http://localhost:8080/shipments/PKG-20261128-A1B2C3D4
+```
+
+#### Tra cứu lịch sử
+
+```bash
+curl http://localhost:8080/shipments/PKG-20261128-A1B2C3D4/history
+```
+
+## Trạng thái bưu gửi
+
+- `Created` - Đã tạo
+- `InTransit` - Đang vận chuyển
+- `AtHub` - Tại trung tâm
+- `Delivered` - Đã giao
+- `Failed` - Thất bại
+
+### Quy tắc chuyển trạng thái
+
+| Từ \ Sang | Created | InTransit | AtHub | Delivered | Failed |
+|-----------|---------|-----------|-------|-----------|--------|
+| **Created** | - | ✅ | ❌ | ❌ | ✅ |
+| **InTransit** | ❌ | - | ✅ | ✅ | ✅ |
+| **AtHub** | ❌ | ✅ | - | ✅ | ✅ |
+| **Delivered** | ❌ | ❌ | ❌ | - | ❌ |
+| **Failed** | ❌ | ❌ | ❌ | ❌ | - |
+
+## Chạy Client
+
+### Operator Client
+
+```bash
+cd src/Operator.Client
+dotnet run
+```
+
+Menu:
+1. Tạo bưu gửi mới
+2. Cập nhật trạng thái
+3. Xem lịch sử
+0. Thoát
+
+### Customer Client
+
+```bash
+cd src/Customer.Client
+dotnet run
+```
+
+Menu:
+1. Tra cứu trạng thái
+2. Xem lịch sử hành trình
+3. Theo dõi realtime
+0. Thoát
+
+## Demo luồng chính
+
+1. **Operator tạo bưu gửi**: Chạy Operator Client → chọn 1 → nhập thông tin → nhận mã theo dõi
+2. **Customer theo dõi**: Chạy Customer Client → chọn 3 → nhập mã theo dõi → nhận realtime
+3. **Operator cập nhật**: Operator Client → chọn 2 → nhập mã + trạng thái mới
+4. **Customer nhận thông báo**: Customer Client tự động nhận realtime update
+
+## Kiểm thử
+
+### Build
+
+```bash
+dotnet build
+```
+
+### Test tắt/bật RabbitMQ
+
+```bash
+# Tắt RabbitMQ
+docker compose stop rabbitmq
+
+# Chờ vài giây, bật lại
+docker compose start rabbitmq
+
+# Hệ thống tự phục hồi (retry connection)
+```
 
 ## Phát triển
 
@@ -85,7 +267,7 @@ dotnet restore
 # Build solution
 dotnet build
 
-# Chạy tests
+# Chạy tests (khi có)
 dotnet test
 ```
 
