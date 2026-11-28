@@ -1,4 +1,256 @@
+using Microsoft.EntityFrameworkCore;
+using RabbitMQ.Client;
+using System.Text;
+using System.Text.Json;
+using Tracking.Api.Data;
+using Shared.Models;
+using Shared.Dtos;
+using Shared.Events;
+
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddDbContext<TrackingDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
 var app = builder.Build();
 
+app.UseSwagger();
+app.UseSwaggerUI();
+
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<TrackingDbContext>();
+    db.Database.EnsureCreated();
+}
+
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
+
+app.MapPost("/shipments", async (CreateShipmentRequest request, TrackingDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(request.SenderName) ||
+        string.IsNullOrWhiteSpace(request.SenderPhone) ||
+        string.IsNullOrWhiteSpace(request.SenderAddress) ||
+        string.IsNullOrWhiteSpace(request.ReceiverName) ||
+        string.IsNullOrWhiteSpace(request.ReceiverPhone) ||
+        string.IsNullOrWhiteSpace(request.ReceiverAddress))
+    {
+        return Results.BadRequest(new { error = "All sender and receiver fields are required" });
+    }
+
+    var trackingCode = GenerateTrackingCode();
+    var shipment = new Shipment
+    {
+        Id = Guid.NewGuid(),
+        TrackingCode = trackingCode,
+        SenderName = request.SenderName,
+        SenderPhone = request.SenderPhone,
+        SenderAddress = request.SenderAddress,
+        ReceiverName = request.ReceiverName,
+        ReceiverPhone = request.ReceiverPhone,
+        ReceiverAddress = request.ReceiverAddress,
+        Description = request.Description,
+        CurrentStatus = ShipmentStatus.Created,
+        CurrentLocation = request.SenderAddress,
+        CreatedAt = DateTime.UtcNow,
+        UpdatedAt = DateTime.UtcNow
+    };
+
+    db.Shipments.Add(shipment);
+
+    var initialEvent = new ShipmentEvent
+    {
+        Id = Guid.NewGuid(),
+        ShipmentId = shipment.Id,
+        TrackingCode = trackingCode,
+        Status = ShipmentStatus.Created,
+        Location = request.SenderAddress,
+        Description = "Shipment created",
+        Timestamp = DateTime.UtcNow,
+        Sequence = 1
+    };
+    db.ShipmentEvents.Add(initialEvent);
+
+    await db.SaveChangesAsync();
+
+    _ = Task.Run(() => PublishEvent(shipment.Id, trackingCode, "Created", shipment.CurrentStatus.ToString(), shipment.CurrentLocation, "Shipment created", 1));
+
+    return Results.Created($"/shipments/{trackingCode}", new CreateShipmentResponse
+    {
+        TrackingCode = trackingCode,
+        Status = "Created",
+        CurrentLocation = shipment.CurrentLocation,
+        CreatedAt = shipment.CreatedAt,
+        Sender = new SenderInfo { Name = request.SenderName },
+        Receiver = new ReceiverInfo { Name = request.ReceiverName }
+    });
+});
+
+app.MapGet("/shipments/{trackingCode}", async (string trackingCode, TrackingDbContext db) =>
+{
+    var shipment = await db.Shipments.FirstOrDefaultAsync(s => s.TrackingCode == trackingCode);
+    if (shipment is null)
+        return Results.NotFound(new { error = "Shipment not found" });
+
+    return Results.Ok(new ShipmentResponse
+    {
+        TrackingCode = shipment.TrackingCode,
+        Status = shipment.CurrentStatus.ToString(),
+        CurrentLocation = shipment.CurrentLocation,
+        UpdatedAt = shipment.UpdatedAt,
+        Sender = new SenderInfo { Name = shipment.SenderName },
+        Receiver = new ReceiverInfo { Name = shipment.ReceiverName }
+    });
+});
+
+app.MapPost("/shipments/{trackingCode}/events", async (string trackingCode, UpdateEventRequest request, TrackingDbContext db) =>
+{
+    var shipment = await db.Shipments.FirstOrDefaultAsync(s => s.TrackingCode == trackingCode);
+    if (shipment is null)
+        return Results.NotFound(new { error = "Shipment not found" });
+
+    ShipmentStatus newStatus;
+    try
+    {
+        newStatus = ShipmentStatusValidator.ParseStatus(request.Status);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+
+    if (!ShipmentStatusValidator.IsValidTransition(shipment.CurrentStatus, newStatus))
+    {
+        return Results.BadRequest(new { error = $"Invalid status transition from {shipment.CurrentStatus} to {newStatus}" });
+    }
+
+    if (ShipmentStatusValidator.IsTerminal(shipment.CurrentStatus))
+    {
+        return Results.BadRequest(new { error = $"Cannot update shipment in terminal state {shipment.CurrentStatus}" });
+    }
+
+    var previousStatus = shipment.CurrentStatus;
+    var maxSequence = await db.ShipmentEvents.Where(e => e.ShipmentId == shipment.Id)
+        .MaxAsync(e => (long?)e.Sequence) ?? 0;
+    var nextSequence = maxSequence + 1;
+
+    var shipmentEvent = new ShipmentEvent
+    {
+        Id = Guid.NewGuid(),
+        ShipmentId = shipment.Id,
+        TrackingCode = trackingCode,
+        Status = newStatus,
+        Location = request.Location,
+        Description = request.Description,
+        Timestamp = DateTime.UtcNow,
+        Sequence = nextSequence
+    };
+
+    db.ShipmentEvents.Add(shipmentEvent);
+    shipment.CurrentStatus = newStatus;
+    shipment.CurrentLocation = request.Location;
+    shipment.UpdatedAt = DateTime.UtcNow;
+
+    await db.SaveChangesAsync();
+
+    _ = Task.Run(() => PublishEvent(shipment.Id, trackingCode, previousStatus.ToString(), newStatus.ToString(), request.Location, request.Description, nextSequence));
+
+    return Results.Ok(new ShipmentEventResponse
+    {
+        EventId = shipmentEvent.Id.ToString(),
+        TrackingCode = trackingCode,
+        Location = request.Location,
+        Status = newStatus.ToString(),
+        Description = request.Description,
+        Timestamp = shipmentEvent.Timestamp,
+        Sequence = nextSequence
+    });
+});
+
+app.MapGet("/shipments/{trackingCode}/history", async (string trackingCode, TrackingDbContext db) =>
+{
+    var shipment = await db.Shipments.FirstOrDefaultAsync(s => s.TrackingCode == trackingCode);
+    if (shipment is null)
+        return Results.NotFound(new { error = "Shipment not found" });
+
+    var events = await db.ShipmentEvents
+        .Where(e => e.TrackingCode == trackingCode)
+        .OrderBy(e => e.Sequence)
+        .Select(e => new ShipmentEventResponse
+        {
+            EventId = e.Id.ToString(),
+            TrackingCode = e.TrackingCode,
+            Location = e.Location,
+            Status = e.Status.ToString(),
+            Description = e.Description,
+            Timestamp = e.Timestamp,
+            Sequence = e.Sequence
+        })
+        .ToListAsync();
+
+    return Results.Ok(events);
+});
+
 app.Run();
+
+static string GenerateTrackingCode()
+{
+    var date = DateTime.UtcNow.ToString("yyyyMMdd");
+    var hex = Guid.NewGuid().ToString("N")[..8].ToUpper();
+    return $"PKG-{date}-{hex}";
+}
+
+void PublishEvent(Guid shipmentId, string trackingCode, string previousStatus, string newStatus, string location, string? description, long sequence)
+{
+    var rabbitHost = Environment.GetEnvironmentVariable("RABBITMQ_HOST") ?? "localhost";
+    var rabbitPort = int.Parse(Environment.GetEnvironmentVariable("RABBITMQ_PORT") ?? "5672");
+    var rabbitUser = Environment.GetEnvironmentVariable("RABBITMQ_USERNAME") ?? "guest";
+    var rabbitPass = Environment.GetEnvironmentVariable("RABBITMQ_PASSWORD") ?? "guest";
+
+    try
+    {
+        var factory = new ConnectionFactory
+        {
+            HostName = rabbitHost,
+            Port = rabbitPort,
+            UserName = rabbitUser,
+            Password = rabbitPass
+        };
+
+        using var connection = factory.CreateConnectionAsync().GetAwaiter().GetResult();
+        using var channel = connection.CreateChannelAsync().GetAwaiter().GetResult();
+
+        channel.ExchangeDeclareAsync("shipment.events", ExchangeType.Topic, durable: true).GetAwaiter().GetResult();
+        channel.QueueDeclareAsync("notification.shipment.events", durable: true, exclusive: false, autoDelete: false).GetAwaiter().GetResult();
+        channel.QueueBindAsync("notification.shipment.events", "shipment.events", "shipment.status.changed").GetAwaiter().GetResult();
+
+        var shipmentEvent = new ShipmentStatusChangedEvent
+        {
+            EventId = Guid.NewGuid(),
+            EventType = "ShipmentStatusChanged",
+            Timestamp = DateTime.UtcNow,
+            ShipmentId = shipmentId,
+            Payload = new ShipmentPayload
+            {
+                TrackingCode = trackingCode,
+                PreviousStatus = previousStatus,
+                NewStatus = newStatus,
+                Location = location,
+                Description = description,
+                Sequence = sequence
+            }
+        };
+
+        var json = JsonSerializer.Serialize(shipmentEvent);
+        var body = Encoding.UTF8.GetBytes(json);
+
+        channel.BasicPublishAsync("shipment.events", "shipment.status.changed", body).GetAwaiter().GetResult();
+        Console.WriteLine($"[INFO] Published event for {trackingCode}: {previousStatus} -> {newStatus}");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[ERROR] Failed to publish RabbitMQ event: {ex.Message}");
+    }
+}

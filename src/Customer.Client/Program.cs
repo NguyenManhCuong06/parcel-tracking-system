@@ -1,1 +1,128 @@
-﻿Console.WriteLine("Customer Client - Parcel Tracking System");
+﻿using Microsoft.AspNetCore.SignalR.Client;
+using Shared.Dtos;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+Console.WriteLine("=== Customer Client - Parcel Tracking System ===");
+Console.WriteLine();
+
+var httpClient = new HttpClient();
+var baseUrl = Environment.GetEnvironmentVariable("TRACKING_API_URL") ?? "http://localhost:5000";
+var notificationUrl = Environment.GetEnvironmentVariable("NOTIFICATION_URL") ?? "http://localhost:5001";
+httpClient.BaseAddress = new Uri(baseUrl);
+
+var hubConnection = new HubConnectionBuilder()
+    .WithUrl($"{notificationUrl}/trackinghub")
+    .WithAutomaticReconnect()
+    .Build();
+
+hubConnection.On<JsonElement>("ShipmentUpdate", (update) =>
+{
+    var trackingCode = update.GetProperty("trackingCode").GetString();
+    var status = update.GetProperty("status").GetString();
+    var location = update.GetProperty("location").GetString();
+    var timestamp = update.GetProperty("timestamp").GetDateTime();
+    var sequence = update.GetProperty("sequence").GetInt64();
+
+    Console.WriteLine($"\n[REALTIME] {trackingCode} -> {status} tại {location} ({timestamp:HH:mm:ss}, seq={sequence})");
+});
+
+await hubConnection.StartAsync();
+Console.WriteLine($"[INFO] Đã kết nối Notification Service tại {notificationUrl}");
+
+while (true)
+{
+    Console.WriteLine("\n1. Tra cứu trạng thái");
+    Console.WriteLine("2. Xem lịch sử hành trình");
+    Console.WriteLine("3. Theo dõi realtime");
+    Console.WriteLine("0. Thoát");
+    Console.Write("Chọn: ");
+
+    var choice = Console.ReadLine();
+    Console.WriteLine();
+
+    switch (choice)
+    {
+        case "1":
+            await TrackShipmentAsync(httpClient);
+            break;
+        case "2":
+            await ViewHistoryAsync(httpClient);
+            break;
+        case "3":
+            await SubscribeRealtimeAsync(hubConnection);
+            break;
+        case "0":
+            await hubConnection.StopAsync();
+            return;
+        default:
+            Console.WriteLine("Lựa chọn không hợp lệ.");
+            break;
+    }
+}
+
+static async Task TrackShipmentAsync(HttpClient client)
+{
+    Console.Write("Mã theo dõi: ");
+    var trackingCode = Console.ReadLine() ?? "";
+
+    try
+    {
+        var response = await client.GetFromJsonAsync<ShipmentResponse>($"/shipments/{trackingCode}");
+        if (response is null)
+        {
+            Console.WriteLine("\n[ERROR] Không tìm thấy bưu gửi.");
+            return;
+        }
+
+        Console.WriteLine($"\nThông tin bưu gửi {trackingCode}:");
+        Console.WriteLine($"  Trạng thái: {response.Status}");
+        Console.WriteLine($"  Vị trí hiện tại: {response.CurrentLocation}");
+        Console.WriteLine($"  Cập nhật lúc: {response.UpdatedAt:yyyy-MM-dd HH:mm:ss}");
+        Console.WriteLine($"  Người gửi: {response.Sender.Name}");
+        Console.WriteLine($"  Người nhận: {response.Receiver.Name}");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"\n[ERROR] {ex.Message}");
+    }
+}
+
+static async Task ViewHistoryAsync(HttpClient client)
+{
+    Console.Write("Mã theo dõi: ");
+    var trackingCode = Console.ReadLine() ?? "";
+
+    try
+    {
+        var response = await client.GetFromJsonAsync<List<ShipmentEventResponse>>($"/shipments/{trackingCode}/history");
+        if (response is null || response.Count == 0)
+        {
+            Console.WriteLine("\nKhông có lịch sử.");
+            return;
+        }
+
+        Console.WriteLine($"\nLịch sử hành trình {trackingCode}:");
+        foreach (var evt in response)
+        {
+            Console.WriteLine($"  [{evt.Sequence}] {evt.Timestamp:yyyy-MM-dd HH:mm:ss} - {evt.Status} tại {evt.Location}");
+            if (!string.IsNullOrEmpty(evt.Description))
+                Console.WriteLine($"       {evt.Description}");
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"\n[ERROR] {ex.Message}");
+    }
+}
+
+static async Task SubscribeRealtimeAsync(HubConnection connection)
+{
+    Console.Write("Mã theo dõi để nhận thông báo realtime: ");
+    var trackingCode = Console.ReadLine() ?? "";
+
+    await connection.InvokeAsync("SubscribeTrackingCode", trackingCode);
+    Console.WriteLine($"[INFO] Đã đăng ký theo dõi realtime cho {trackingCode}");
+    Console.WriteLine("[INFO] Nhấn Enter để tiếp tục...");
+    Console.ReadLine();
+}
