@@ -38,6 +38,8 @@ app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
 
 app.MapPost("/shipments", async (CreateShipmentRequest request, TrackingDbContext db) =>
 {
+    app.Logger.LogInformation("Received shipment creation request");
+
     if (string.IsNullOrWhiteSpace(request.SenderName) ||
         string.IsNullOrWhiteSpace(request.SenderPhone) ||
         string.IsNullOrWhiteSpace(request.SenderAddress) ||
@@ -82,6 +84,7 @@ app.MapPost("/shipments", async (CreateShipmentRequest request, TrackingDbContex
     db.ShipmentEvents.Add(initialEvent);
 
     await db.SaveChangesAsync();
+    app.Logger.LogInformation("Saved shipment {TrackingCode} with status {Status}", trackingCode, shipment.CurrentStatus);
 
     _ = Task.Run(() => PublishEventAsync(shipment.Id, trackingCode, "Created", shipment.CurrentStatus.ToString(), shipment.CurrentLocation, "Shipment created", 1));
 
@@ -115,6 +118,8 @@ app.MapGet("/shipments/{trackingCode}", async (string trackingCode, TrackingDbCo
 
 app.MapPost("/shipments/{trackingCode}/events", async (string trackingCode, UpdateEventRequest request, TrackingDbContext db) =>
 {
+    app.Logger.LogInformation("Received status update request for {TrackingCode}", trackingCode);
+
     var shipment = await db.Shipments.FirstOrDefaultAsync(s => s.TrackingCode == trackingCode);
     if (shipment is null)
         return Results.NotFound(new { error = "Shipment not found" });
@@ -162,6 +167,12 @@ app.MapPost("/shipments/{trackingCode}/events", async (string trackingCode, Upda
     shipment.UpdatedAt = DateTime.UtcNow;
 
     await db.SaveChangesAsync();
+    app.Logger.LogInformation(
+        "Saved shipment event {EventId} for {TrackingCode}: {PreviousStatus} -> {NewStatus}",
+        shipmentEvent.Id,
+        trackingCode,
+        previousStatus,
+        newStatus);
 
     _ = Task.Run(() => PublishEventAsync(shipment.Id, trackingCode, previousStatus.ToString(), newStatus.ToString(), request.Location, request.Description, nextSequence));
 
