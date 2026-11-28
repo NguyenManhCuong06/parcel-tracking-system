@@ -1,7 +1,13 @@
 using Notification.Service;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddSignalR();
 builder.Services.AddHostedService<Worker>();
 
-var host = builder.Build();
-host.Run();
+var app = builder.Build();
+
+app.MapHub<TrackingHub>("/trackinghub");
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
+
+app.Run();

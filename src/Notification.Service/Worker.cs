@@ -1,16 +1,140 @@
+using Microsoft.AspNetCore.SignalR;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using System.Text;
+using System.Text.Json;
+using Shared.Events;
+
 namespace Notification.Service;
 
-public class Worker(ILogger<Worker> logger) : BackgroundService
+public class Worker : BackgroundService
 {
+    private readonly ILogger<Worker> _logger;
+    private readonly IServiceProvider _serviceProvider;
+    private IConnection? _connection;
+    private IChannel? _channel;
+    private readonly string _rabbitHost;
+    private readonly int _rabbitPort;
+    private readonly string _rabbitUser;
+    private readonly string _rabbitPass;
+    private int _retryCount;
+
+    public Worker(ILogger<Worker> logger, IServiceProvider serviceProvider, IConfiguration config)
+    {
+        _logger = logger;
+        _serviceProvider = serviceProvider;
+        _rabbitHost = config["RabbitMQ:Host"] ?? "localhost";
+        _rabbitPort = int.Parse(config["RabbitMQ:Port"] ?? "5672");
+        _rabbitUser = config["RabbitMQ:Username"] ?? "guest";
+        _rabbitPass = config["RabbitMQ:Password"] ?? "guest";
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            if (logger.IsEnabled(LogLevel.Information))
+            try
             {
-                logger.LogInformation("Worker running at: {time}", DateTimeOffset.Now);
+                await ConnectAndConsumeAsync(stoppingToken);
+                _retryCount = 0;
             }
-            await Task.Delay(1000, stoppingToken);
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _retryCount++;
+                var delay = Math.Min(Math.Pow(2, _retryCount), 30);
+                _logger.LogError(ex, "[ERROR] RabbitMQ connection failed (attempt {RetryCount}). Retrying in {Delay}s...", _retryCount, delay);
+                await Task.Delay(TimeSpan.FromSeconds(delay), stoppingToken);
+            }
         }
+    }
+
+    private async Task ConnectAndConsumeAsync(CancellationToken stoppingToken)
+    {
+        _logger.LogInformation("[INFO] Connecting to RabbitMQ at {Host}:{Port}...", _rabbitHost, _rabbitPort);
+
+        var factory = new ConnectionFactory
+        {
+            HostName = _rabbitHost,
+            Port = _rabbitPort,
+            UserName = _rabbitUser,
+            Password = _rabbitPass,
+            AutomaticRecoveryEnabled = true
+        };
+
+        _connection = await factory.CreateConnectionAsync(stoppingToken);
+        _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
+
+        await _channel.ExchangeDeclareAsync("shipment.events", ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
+        await _channel.QueueDeclareAsync("notification.shipment.events", durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
+        await _channel.QueueBindAsync("notification.shipment.events", "shipment.events", "shipment.status.changed", cancellationToken: stoppingToken);
+        await _channel.BasicQosAsync(0, 1, false, cancellationToken: stoppingToken);
+
+        _logger.LogInformation("[INFO] Connected to RabbitMQ. Waiting for messages...");
+
+        var consumer = new AsyncEventingBasicConsumer(_channel);
+        consumer.ReceivedAsync += async (sender, ea) =>
+        {
+            try
+            {
+                var json = Encoding.UTF8.GetString(ea.Body.ToArray());
+                var shipmentEvent = JsonSerializer.Deserialize<ShipmentStatusChangedEvent>(json);
+
+                if (shipmentEvent is not null)
+                {
+                    _logger.LogInformation("[INFO] Received event: {TrackingCode} {PreviousStatus} -> {NewStatus} at {Location} (seq={Sequence})",
+                        shipmentEvent.Payload.TrackingCode,
+                        shipmentEvent.Payload.PreviousStatus,
+                        shipmentEvent.Payload.NewStatus,
+                        shipmentEvent.Payload.Location,
+                        shipmentEvent.Payload.Sequence);
+
+                    await PushToSignalRAsync(shipmentEvent, stoppingToken);
+                }
+
+                await _channel.BasicAckAsync(ea.DeliveryTag, false, stoppingToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "[ERROR] Failed to process message");
+                await _channel.BasicNackAsync(ea.DeliveryTag, false, true, stoppingToken);
+            }
+        };
+
+        await _channel.BasicConsumeAsync("notification.shipment.events", false, consumer, stoppingToken);
+
+        await Task.Delay(Timeout.Infinite, stoppingToken);
+    }
+
+    private async Task PushToSignalRAsync(ShipmentStatusChangedEvent shipmentEvent, CancellationToken stoppingToken)
+    {
+        try
+        {
+            var hubContext = _serviceProvider.GetRequiredService<IHubContext<TrackingHub>>();
+            var groupName = $"tracking-{shipmentEvent.Payload.TrackingCode}";
+
+            await hubContext.Clients.Group(groupName).SendAsync("ShipmentUpdate", new
+            {
+                trackingCode = shipmentEvent.Payload.TrackingCode,
+                status = shipmentEvent.Payload.NewStatus,
+                location = shipmentEvent.Payload.Location,
+                description = shipmentEvent.Payload.Description,
+                timestamp = shipmentEvent.Timestamp,
+                sequence = shipmentEvent.Payload.Sequence
+            }, stoppingToken);
+
+            _logger.LogInformation("[INFO] Pushed SignalR update to group {Group}", groupName);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[WARN] SignalR push failed (best-effort)");
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("[INFO] Shutting down Notification Service...");
+        _channel?.Dispose();
+        _connection?.Dispose();
+        await base.StopAsync(cancellationToken);
     }
 }
