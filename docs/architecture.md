@@ -1,0 +1,50 @@
+# Kiến trúc hệ thống theo dõi bưu gửi
+
+## 1. Phạm vi
+
+Hệ thống ghi nhận bưu gửi và lịch sử trạng thái, cho phép khách hàng tra cứu và nhận cập nhật. Kiến trúc bắt buộc gồm Operator Client, Tracking API, cơ sở dữ liệu, RabbitMQ, Notification Service và Customer Client.
+
+## 2. Thành phần và luồng xử lý
+
+```text
+Operator Client → Tracking API → Database → RabbitMQ → Notification Service → Customer Client
+```
+
+- **Operator Client** gửi yêu cầu tạo bưu gửi hoặc cập nhật trạng thái qua REST.
+- **Tracking API** xử lý bốn API tối thiểu, lưu bưu gửi và lịch sử sự kiện vào cơ sở dữ liệu; khi trạng thái thay đổi, phát sự kiện lên RabbitMQ.
+- **Database** lưu dữ liệu bưu gửi và lịch sử hành trình. Đây là cơ sở dữ liệu của Tracking API.
+- **RabbitMQ** chuyển sự kiện thay đổi trạng thái đến Notification Service.
+- **Notification Service** nhận sự kiện và gửi cập nhật thời gian thực đến Customer Client qua SignalR. Service này **không có cơ sở dữ liệu riêng**.
+- **Customer Client** tra cứu trạng thái/lịch sử qua Tracking API và nhận thông báo thời gian thực từ Notification Service.
+
+## 3. API tối thiểu
+
+| Method | Endpoint | Chức năng |
+|---|---|---|
+| `POST` | `/shipments` | Tạo bưu gửi |
+| `GET` | `/shipments/{trackingCode}` | Tra cứu trạng thái hiện tại |
+| `POST` | `/shipments/{trackingCode}/events` | Cập nhật sự kiện/trạng thái |
+| `GET` | `/shipments/{trackingCode}/history` | Tra cứu lịch sử hành trình |
+
+## 4. Dữ liệu và trạng thái tối thiểu
+
+Thông tin cần quản lý:
+
+- Mã bưu gửi
+- Người gửi và người nhận
+- Vị trí
+- Thời điểm ghi nhận
+- Trạng thái
+
+Mỗi lần cập nhật được lưu thành một sự kiện hành trình để phục vụ tra cứu lịch sử. Các trạng thái tối thiểu:
+
+`Created` → `InTransit` → `AtHub` → `Delivered`
+
+`Failed` là trạng thái kết thúc thay thế khi giao hàng thất bại.
+
+## 5. Mở rộng (làm sau, không bắt buộc)
+
+- **DLQ replay:** Có thể bổ sung dead-letter queue và thao tác phát lại sự kiện lỗi.
+- **Idempotent consumer:** Có thể bổ sung cơ chế chống xử lý lặp sự kiện.
+- **Operators/authentication:** Có thể bổ sung tài khoản nhân viên và xác thực/phân quyền.
+- **Internal API verify:** Chỉ cần nếu bổ sung xác minh đăng ký theo dõi nội bộ giữa các service.
