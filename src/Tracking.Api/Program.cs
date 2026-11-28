@@ -8,6 +8,14 @@ using Shared.Dtos;
 using Shared.Events;
 
 var builder = WebApplication.CreateBuilder(args);
+var rabbitHost = builder.Configuration["RABBITMQ_HOST"]
+    ?? throw new InvalidOperationException("RABBITMQ_HOST must be configured.");
+var rabbitPort = int.Parse(builder.Configuration["RABBITMQ_PORT"]
+    ?? throw new InvalidOperationException("RABBITMQ_PORT must be configured."));
+var rabbitUser = builder.Configuration["RABBITMQ_USERNAME"]
+    ?? throw new InvalidOperationException("RABBITMQ_USERNAME must be configured.");
+var rabbitPass = builder.Configuration["RABBITMQ_PASSWORD"]
+    ?? throw new InvalidOperationException("RABBITMQ_PASSWORD must be configured.");
 
 builder.Services.AddDbContext<TrackingDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
@@ -75,7 +83,7 @@ app.MapPost("/shipments", async (CreateShipmentRequest request, TrackingDbContex
 
     await db.SaveChangesAsync();
 
-    _ = Task.Run(() => PublishEvent(shipment.Id, trackingCode, "Created", shipment.CurrentStatus.ToString(), shipment.CurrentLocation, "Shipment created", 1));
+    _ = Task.Run(() => PublishEventAsync(shipment.Id, trackingCode, "Created", shipment.CurrentStatus.ToString(), shipment.CurrentLocation, "Shipment created", 1));
 
     return Results.Created($"/shipments/{trackingCode}", new CreateShipmentResponse
     {
@@ -155,7 +163,7 @@ app.MapPost("/shipments/{trackingCode}/events", async (string trackingCode, Upda
 
     await db.SaveChangesAsync();
 
-    _ = Task.Run(() => PublishEvent(shipment.Id, trackingCode, previousStatus.ToString(), newStatus.ToString(), request.Location, request.Description, nextSequence));
+    _ = Task.Run(() => PublishEventAsync(shipment.Id, trackingCode, previousStatus.ToString(), newStatus.ToString(), request.Location, request.Description, nextSequence));
 
     return Results.Ok(new ShipmentEventResponse
     {
@@ -202,59 +210,63 @@ static string GenerateTrackingCode()
     return $"PKG-{date}-{hex}";
 }
 
-void PublishEvent(Guid shipmentId, string trackingCode, string previousStatus, string newStatus, string location, string? description, long sequence)
+async Task PublishEventAsync(Guid shipmentId, string trackingCode, string previousStatus, string newStatus, string location, string? description, long sequence)
 {
-    var rabbitHost = Environment.GetEnvironmentVariable("RABBITMQ_HOST")
-        ?? throw new InvalidOperationException("RABBITMQ_HOST must be configured.");
-    var rabbitPort = int.Parse(Environment.GetEnvironmentVariable("RABBITMQ_PORT")
-        ?? throw new InvalidOperationException("RABBITMQ_PORT must be configured."));
-    var rabbitUser = Environment.GetEnvironmentVariable("RABBITMQ_USERNAME")
-        ?? throw new InvalidOperationException("RABBITMQ_USERNAME must be configured.");
-    var rabbitPass = Environment.GetEnvironmentVariable("RABBITMQ_PASSWORD")
-        ?? throw new InvalidOperationException("RABBITMQ_PASSWORD must be configured.");
-
-    try
+    const int maxAttempts = 5;
+    var factory = new ConnectionFactory
     {
-        var factory = new ConnectionFactory
+        HostName = rabbitHost,
+        Port = rabbitPort,
+        UserName = rabbitUser,
+        Password = rabbitPass
+    };
+
+    for (var attempt = 1; attempt <= maxAttempts; attempt++)
+    {
+        try
         {
-            HostName = rabbitHost,
-            Port = rabbitPort,
-            UserName = rabbitUser,
-            Password = rabbitPass
-        };
+            using var connection = await factory.CreateConnectionAsync();
+            using var channel = await connection.CreateChannelAsync();
 
-        using var connection = factory.CreateConnectionAsync().GetAwaiter().GetResult();
-        using var channel = connection.CreateChannelAsync().GetAwaiter().GetResult();
+            await channel.ExchangeDeclareAsync("shipment.events", ExchangeType.Topic, durable: true);
+            await channel.QueueDeclareAsync("notification.shipment.events", durable: true, exclusive: false, autoDelete: false);
+            await channel.QueueBindAsync("notification.shipment.events", "shipment.events", "shipment.status.changed");
 
-        channel.ExchangeDeclareAsync("shipment.events", ExchangeType.Topic, durable: true).GetAwaiter().GetResult();
-        channel.QueueDeclareAsync("notification.shipment.events", durable: true, exclusive: false, autoDelete: false).GetAwaiter().GetResult();
-        channel.QueueBindAsync("notification.shipment.events", "shipment.events", "shipment.status.changed").GetAwaiter().GetResult();
-
-        var shipmentEvent = new ShipmentStatusChangedEvent
-        {
-            EventId = Guid.NewGuid(),
-            EventType = "ShipmentStatusChanged",
-            Timestamp = DateTime.UtcNow,
-            ShipmentId = shipmentId,
-            Payload = new ShipmentPayload
+            var shipmentEvent = new ShipmentStatusChangedEvent
             {
-                TrackingCode = trackingCode,
-                PreviousStatus = previousStatus,
-                NewStatus = newStatus,
-                Location = location,
-                Description = description,
-                Sequence = sequence
+                EventId = Guid.NewGuid(),
+                EventType = "ShipmentStatusChanged",
+                Timestamp = DateTime.UtcNow,
+                ShipmentId = shipmentId,
+                Payload = new ShipmentPayload
+                {
+                    TrackingCode = trackingCode,
+                    PreviousStatus = previousStatus,
+                    NewStatus = newStatus,
+                    Location = location,
+                    Description = description,
+                    Sequence = sequence
+                }
+            };
+
+            var json = JsonSerializer.Serialize(shipmentEvent);
+            var body = Encoding.UTF8.GetBytes(json);
+
+            await channel.BasicPublishAsync("shipment.events", "shipment.status.changed", body);
+            Console.WriteLine($"[INFO] Published event for {trackingCode}: {previousStatus} -> {newStatus}");
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (attempt == maxAttempts)
+            {
+                Console.WriteLine($"[ERROR] Failed to publish event for {trackingCode} after {attempt} attempts: {ex.Message}");
+                return;
             }
-        };
 
-        var json = JsonSerializer.Serialize(shipmentEvent);
-        var body = Encoding.UTF8.GetBytes(json);
-
-        channel.BasicPublishAsync("shipment.events", "shipment.status.changed", body).GetAwaiter().GetResult();
-        Console.WriteLine($"[INFO] Published event for {trackingCode}: {previousStatus} -> {newStatus}");
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"[ERROR] Failed to publish RabbitMQ event: {ex.Message}");
+            var delaySeconds = Math.Min(Math.Pow(2, attempt), 30);
+            Console.WriteLine($"[WARN] RabbitMQ publish attempt {attempt} failed for {trackingCode}; retrying in {delaySeconds}s: {ex.Message}");
+            await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+        }
     }
 }
