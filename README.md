@@ -268,6 +268,10 @@ docker compose start rabbitmq
 # Hệ thống tự phục hồi (retry connection)
 ```
 
+## Hạn chế hiện tại
+
+Tracking API thử publish event tối đa 5 lần. Nếu RabbitMQ ngừng lâu hơn thời gian retry, shipment vẫn được lưu trong PostgreSQL nhưng event có thể không được phát; hiện chưa có outbox để phát bù.
+
 ## Phát triển
 
 ```bash
