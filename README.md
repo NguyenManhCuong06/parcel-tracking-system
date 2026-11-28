@@ -70,18 +70,26 @@ ParcelTrackingSystem/
 
 ## Cấu hình môi trường
 
-Tạo file `.env` từ mẫu:
+Tạo file `.env` từ mẫu. Docker Compose tự đọc file này; `.env` được Git bỏ qua:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Trên macOS/Linux:
 
 ```bash
 cp .env.example .env
 ```
 
-Chỉnh sửa các giá trị phù hợp:
+Mở `.env`, thay các giá trị password mẫu bằng mật khẩu riêng dùng cho môi trường local. Không commit `.env`; chỉ commit `.env.example` với giá trị giả. Các cổng, địa chỉ broker và URL service dùng trong Compose cũng được cấu hình tại `.env`.
 
 ```env
-POSTGRES_PASSWORD=your_password
-RABBITMQ_DEFAULT_PASS=your_password
+POSTGRES_PASSWORD=replace-with-a-local-password
+RABBITMQ_PASSWORD=replace-with-a-different-local-password
 ```
+
+Khi chạy hai console client trực tiếp, URL mặc định là `http://localhost:8080` (Tracking API) và `http://localhost:8081` (Notification Service). Có thể ghi đè bằng biến môi trường `TRACKING_API_URL` và `NOTIFICATION_URL`.
 
 ## Build và chạy
 
@@ -99,6 +107,8 @@ docker compose logs -f
 ```
 
 ### Cách 2: Chạy trực tiếp (Development)
+
+Các lệnh `dotnet run` không tự đọc file `.env`. Hãy nạp các biến trong `.env` vào môi trường của terminal trước khi chạy service; đặt `ConnectionStrings__Default` từ cấu hình PostgreSQL và các khóa `RabbitMQ__Host`, `RabbitMQ__Port`, `RabbitMQ__Username`, `RabbitMQ__Password` cho Notification Service.
 
 ```bash
 # Terminal 1: PostgreSQL + RabbitMQ

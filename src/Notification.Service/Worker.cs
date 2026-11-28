@@ -23,10 +23,14 @@ public class Worker : BackgroundService
     {
         _logger = logger;
         _serviceProvider = serviceProvider;
-        _rabbitHost = config["RabbitMQ:Host"] ?? "localhost";
-        _rabbitPort = int.Parse(config["RabbitMQ:Port"] ?? "5672");
-        _rabbitUser = config["RabbitMQ:Username"] ?? "guest";
-        _rabbitPass = config["RabbitMQ:Password"] ?? "guest";
+        _rabbitHost = config["RabbitMQ:Host"]
+            ?? throw new InvalidOperationException("RabbitMQ:Host must be configured.");
+        _rabbitPort = int.Parse(config["RabbitMQ:Port"]
+            ?? throw new InvalidOperationException("RabbitMQ:Port must be configured."));
+        _rabbitUser = config["RabbitMQ:Username"]
+            ?? throw new InvalidOperationException("RabbitMQ:Username must be configured.");
+        _rabbitPass = config["RabbitMQ:Password"]
+            ?? throw new InvalidOperationException("RabbitMQ:Password must be configured.");
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

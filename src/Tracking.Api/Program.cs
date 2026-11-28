@@ -204,10 +204,14 @@ static string GenerateTrackingCode()
 
 void PublishEvent(Guid shipmentId, string trackingCode, string previousStatus, string newStatus, string location, string? description, long sequence)
 {
-    var rabbitHost = Environment.GetEnvironmentVariable("RABBITMQ_HOST") ?? "localhost";
-    var rabbitPort = int.Parse(Environment.GetEnvironmentVariable("RABBITMQ_PORT") ?? "5672");
-    var rabbitUser = Environment.GetEnvironmentVariable("RABBITMQ_USERNAME") ?? "guest";
-    var rabbitPass = Environment.GetEnvironmentVariable("RABBITMQ_PASSWORD") ?? "guest";
+    var rabbitHost = Environment.GetEnvironmentVariable("RABBITMQ_HOST")
+        ?? throw new InvalidOperationException("RABBITMQ_HOST must be configured.");
+    var rabbitPort = int.Parse(Environment.GetEnvironmentVariable("RABBITMQ_PORT")
+        ?? throw new InvalidOperationException("RABBITMQ_PORT must be configured."));
+    var rabbitUser = Environment.GetEnvironmentVariable("RABBITMQ_USERNAME")
+        ?? throw new InvalidOperationException("RABBITMQ_USERNAME must be configured.");
+    var rabbitPass = Environment.GetEnvironmentVariable("RABBITMQ_PASSWORD")
+        ?? throw new InvalidOperationException("RABBITMQ_PASSWORD must be configured.");
 
     try
     {
