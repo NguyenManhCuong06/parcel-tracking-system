@@ -272,7 +272,7 @@ docker compose start rabbitmq
 
 ## Hạn chế hiện tại
 
-Tracking API thử publish event tối đa 5 lần. Nếu RabbitMQ ngừng lâu hơn thời gian retry, shipment vẫn được lưu trong PostgreSQL nhưng event có thể không được phát; hiện chưa có outbox để phát bù.
+Tracking API thử publish event tối đa 5 lần. Nếu RabbitMQ ngừng lâu hơn thời gian retry, shipment vẫn được lưu trong PostgreSQL nhưng event có thể không được phát; hiện chưa có outbox để phát bù. Notification Service ACK sự kiện khi SignalR gửi thành công hoặc không có client nào trong group theo dõi. Nếu push SignalR lỗi hệ thống, sự kiện không được ACK và được RabbitMQ đưa lại vào hàng đợi; hiện chưa có DLQ hay cơ chế xử lý bổ sung.
 
 ## Phát triển
 

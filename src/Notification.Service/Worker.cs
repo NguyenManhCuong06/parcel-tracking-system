@@ -111,27 +111,20 @@ public class Worker : BackgroundService
 
     private async Task PushToSignalRAsync(ShipmentStatusChangedEvent shipmentEvent, CancellationToken stoppingToken)
     {
-        try
-        {
-            var hubContext = _serviceProvider.GetRequiredService<IHubContext<TrackingHub>>();
-            var groupName = $"tracking-{shipmentEvent.Payload.TrackingCode}";
+        var hubContext = _serviceProvider.GetRequiredService<IHubContext<TrackingHub>>();
+        var groupName = $"tracking-{shipmentEvent.Payload.TrackingCode}";
 
-            await hubContext.Clients.Group(groupName).SendAsync("ShipmentUpdate", new
-            {
-                trackingCode = shipmentEvent.Payload.TrackingCode,
-                status = shipmentEvent.Payload.NewStatus,
-                location = shipmentEvent.Payload.Location,
-                description = shipmentEvent.Payload.Description,
-                timestamp = shipmentEvent.Timestamp,
-                sequence = shipmentEvent.Payload.Sequence
-            }, stoppingToken);
-
-            _logger.LogInformation("[INFO] Pushed SignalR update to group {Group}", groupName);
-        }
-        catch (Exception ex)
+        await hubContext.Clients.Group(groupName).SendAsync("ShipmentUpdate", new
         {
-            _logger.LogWarning(ex, "[WARN] SignalR push failed (best-effort)");
-        }
+            trackingCode = shipmentEvent.Payload.TrackingCode,
+            status = shipmentEvent.Payload.NewStatus,
+            location = shipmentEvent.Payload.Location,
+            description = shipmentEvent.Payload.Description,
+            timestamp = shipmentEvent.Timestamp,
+            sequence = shipmentEvent.Payload.Sequence
+        }, stoppingToken);
+
+        _logger.LogInformation("[INFO] Pushed SignalR update to group {Group}", groupName);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
