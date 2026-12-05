@@ -1,6 +1,15 @@
 # Parcel Tracking System
 
-Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điểm xử lý.
+Hệ thống quản lý và theo dõi hành trình bưu gửi qua nhiều điểm xử lý, gồm REST API, PostgreSQL, RabbitMQ, Notification Service dùng SignalR và hai console client.
+
+## Tính năng
+
+- Tạo bưu gửi, tra cứu trạng thái hiện tại và lịch sử hành trình qua REST API.
+- Kiểm tra chuyển trạng thái; `Delivered` và `Failed` là trạng thái cuối.
+- Phát sự kiện qua RabbitMQ và gửi cập nhật thời gian thực đến Customer Client qua SignalR.
+- Chạy PostgreSQL, RabbitMQ, Tracking API và Notification Service bằng Docker Compose.
+
+Xem [tài liệu kiến trúc](docs/architecture.md) để biết thành phần, luồng xử lý và quy tắc trạng thái.
 
 ## Kiến trúc hệ thống
 
@@ -36,9 +45,9 @@ graph TB
     CC -->|SignalR WSS| NS
 ```
 
-## Công nghệ sử dụng
+## Công nghệ
 
-- **Language**: C# / .NET 10
+- **Ngôn ngữ/nền tảng**: C# / .NET 10
 - **API**: ASP.NET Core Minimal API
 - **Database**: PostgreSQL 16
 - **Message Broker**: RabbitMQ 3.13
@@ -49,16 +58,21 @@ graph TB
 
 ```
 ParcelTrackingSystem/
-├── src/
-│   ├── Shared/                 # Shared models, DTOs, events
-│   ├── Tracking.Api/           # Minimal API service
-│   ├── Notification.Service/   # Notification consumer + SignalR
-│   ├── Operator.Client/        # Operator Console App
-│   └── Customer.Client/        # Customer Console App
+├── ParcelTrackingSystem.sln
+├── README.md
 ├── docker-compose.yml
+├── .dockerignore
 ├── .env.example
 ├── .gitignore
-└── README.md
+├── docs/
+│   └── architecture.md
+├── src/
+│   ├── Shared/                 # Models, DTOs, events
+│   ├── Tracking.Api/           # Minimal API, PostgreSQL, RabbitMQ publisher
+│   ├── Notification.Service/   # RabbitMQ consumer, SignalR hub
+│   ├── Operator.Client/        # Console client for shipment operations
+│   └── Customer.Client/        # Console client for lookup and realtime tracking
+└── ...
 ```
 
 ## Yêu cầu môi trường
@@ -297,19 +311,24 @@ docker compose start rabbitmq
 # Hệ thống tự phục hồi (retry connection)
 ```
 
-## Hạn chế hiện tại
+## Hạn chế và nội dung đề xuất
 
-Tracking API thử publish event tối đa 5 lần. Nếu RabbitMQ ngừng lâu hơn thời gian retry, shipment vẫn được lưu trong PostgreSQL nhưng event có thể không được phát; hiện chưa có outbox để phát bù. Notification Service ACK sau khi deserialize không lỗi và xử lý SignalR hoàn tất; kết quả deserialize `null` cũng được ACK. Nếu group SignalR không có client theo dõi, thao tác gửi vẫn hoàn tất và event được ACK. Nếu deserialize, push SignalR hoặc bước xử lý khác ném lỗi, service ghi log, chờ 1 giây rồi NACK với `requeue: true`. Vì chưa có DLQ hay giới hạn retry, lỗi kéo dài vẫn có thể làm message được xử lý lại liên tục, cách nhau tối thiểu khoảng 1 giây.
+- **Đảm bảo phát sự kiện:** Tracking API lưu database trước rồi publish bất đồng bộ, thử tối đa 5 lần. Nếu RabbitMQ không khả dụng hết thời gian retry, dữ liệu vẫn được lưu nhưng event có thể mất; chưa có outbox.
+- **Lỗi xử lý notification:** Notification Service ACK sau khi deserialize không lỗi và xử lý SignalR hoàn tất; deserialize ra `null` cũng được ACK. Group không có client vẫn được xem là gửi thành công và ACK. Nếu xử lý ném lỗi, service chờ 1 giây rồi NACK với `requeue: true`. Retry không giới hạn nên lỗi kéo dài có thể tạo redelivery liên tục; chưa có DLQ.
+- **Schema database:** API hiện gọi `EnsureCreated` khi khởi động; chưa có migration/versioning schema.
+- **Bảo vệ API:** Các endpoint hiện không yêu cầu xác thực hoặc phân quyền.
+- **Tự động kiểm thử:** Chưa có test project; hiện có thể xác minh build bằng `dotnet build` và kiểm tra luồng thủ công qua client/API.
+- **Khả năng chống xử lý lặp và truy vết:** Chưa có idempotent consumer hoặc correlation ID.
 
 ## Phát triển
 
 ```bash
-# Restore packages
+# Khôi phục package
 dotnet restore
 
-# Build solution
+# Build toàn solution
 dotnet build
 
-# Chạy tests (khi có)
+# Chạy tests (sau khi bổ sung test project)
 dotnet test
 ```
