@@ -100,6 +100,7 @@ public class Worker : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "[ERROR] Failed to process message");
+                await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
                 await _channel.BasicNackAsync(ea.DeliveryTag, false, true, stoppingToken);
             }
         };

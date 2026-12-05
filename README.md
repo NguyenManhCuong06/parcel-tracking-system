@@ -289,7 +289,7 @@ docker compose start rabbitmq
 
 ## Hạn chế hiện tại
 
-Tracking API thử publish event tối đa 5 lần. Nếu RabbitMQ ngừng lâu hơn thời gian retry, shipment vẫn được lưu trong PostgreSQL nhưng event có thể không được phát; hiện chưa có outbox để phát bù. Notification Service ACK sự kiện khi SignalR gửi thành công hoặc không có client nào trong group theo dõi. Nếu push SignalR lỗi hệ thống, sự kiện không được ACK và được RabbitMQ đưa lại vào hàng đợi; hiện chưa có DLQ hay cơ chế xử lý bổ sung.
+Tracking API thử publish event tối đa 5 lần. Nếu RabbitMQ ngừng lâu hơn thời gian retry, shipment vẫn được lưu trong PostgreSQL nhưng event có thể không được phát; hiện chưa có outbox để phát bù. Notification Service ACK sau khi deserialize không lỗi và xử lý SignalR hoàn tất; kết quả deserialize `null` cũng được ACK. Nếu group SignalR không có client theo dõi, thao tác gửi vẫn hoàn tất và event được ACK. Nếu deserialize, push SignalR hoặc bước xử lý khác ném lỗi, service ghi log, chờ 1 giây rồi NACK với `requeue: true`. Vì chưa có DLQ hay giới hạn retry, lỗi kéo dài vẫn có thể làm message được xử lý lại liên tục, cách nhau tối thiểu khoảng 1 giây.
 
 ## Phát triển
 
