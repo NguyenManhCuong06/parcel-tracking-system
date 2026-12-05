@@ -23,7 +23,9 @@ public static class ShipmentStatusValidator
 
     public static ShipmentStatus ParseStatus(string status)
     {
-        if (Enum.TryParse<ShipmentStatus>(status, true, out var result))
+        if (Enum.TryParse<ShipmentStatus>(status, true, out var result) &&
+            Enum.GetName(result) is { } name &&
+            string.Equals(name, status, StringComparison.OrdinalIgnoreCase))
             return result;
         throw new ArgumentException($"Invalid status: {status}. Valid values: Created, InTransit, AtHub, Delivered, Failed");
     }

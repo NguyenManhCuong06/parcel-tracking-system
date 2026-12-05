@@ -124,6 +124,9 @@ app.MapPost("/shipments/{trackingCode}/events", async (string trackingCode, Upda
     if (shipment is null)
         return Results.NotFound(new { error = "Shipment not found" });
 
+    if (string.IsNullOrWhiteSpace(request.Location))
+        return Results.BadRequest(new { error = "Location is required" });
+
     ShipmentStatus newStatus;
     try
     {
