@@ -89,7 +89,17 @@ POSTGRES_PASSWORD=replace-with-a-local-password
 RABBITMQ_PASSWORD=replace-with-a-different-local-password
 ```
 
-Các cổng host mặc định trong `.env.example` là PostgreSQL `5432`, RabbitMQ `5672` (Management UI `15672`), Tracking API `8080` và Notification Service `8081`. Các cổng host này lần lượt cấu hình qua `POSTGRES_HOST_PORT`, `RABBITMQ_HOST_PORT`, `TRACKING_API_PORT` và `NOTIFICATION_SERVICE_PORT`; nếu đổi trong `.env`, dùng cổng mới khi kết nối từ máy host. Hai client chạy riêng bằng `dotnet run`, không chạy trong Docker Compose. Operator Client đọc `TRACKING_API_URL` (mặc định `http://localhost:8080`); Customer Client đọc thêm `NOTIFICATION_URL` (mặc định `http://localhost:8081`).
+Các cổng host mặc định trong `.env.example` là PostgreSQL `5432`, RabbitMQ `5672` (Management UI `15672`), Tracking API `8080` và Notification Service `8081`. Compose ánh xạ các cổng host sang cổng trong container như sau:
+
+| Service | Biến host port | Biến container port | Mặc định host |
+|---|---|---|---|
+| PostgreSQL | `POSTGRES_HOST_PORT` | `POSTGRES_PORT` | `localhost:5432` |
+| RabbitMQ | `RABBITMQ_HOST_PORT` | `RABBITMQ_PORT` | `localhost:5672` |
+| RabbitMQ Management UI | `RABBITMQ_MANAGEMENT_HOST_PORT` | `RABBITMQ_MANAGEMENT_CONTAINER_PORT` | `localhost:15672` |
+| Tracking API | `TRACKING_API_PORT` | `TRACKING_API_CONTAINER_PORT` | `http://localhost:8080` |
+| Notification Service | `NOTIFICATION_SERVICE_PORT` | `NOTIFICATION_SERVICE_CONTAINER_PORT` | `http://localhost:8081` |
+
+Hai client chạy riêng bằng `dotnet run`, không chạy trong Docker Compose. Operator Client đọc `TRACKING_API_URL` (mặc định `http://localhost:8080`); Customer Client đọc thêm `NOTIFICATION_URL` (mặc định `http://localhost:8081`). Nếu đổi các host port của API hoặc Notification Service trong `.env`, cập nhật đồng thời các URL client tương ứng; client chạy trên host kết nối `localhost` qua cổng host, còn các service trong Compose dùng hostname service và cổng container.
 
 ## Build và chạy
 
