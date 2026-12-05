@@ -213,6 +213,8 @@ curl http://localhost:8080/shipments/PKG-20261128-A1B2C3D4/history
 | **Delivered** | ❌ | ❌ | ❌ | - | ❌ |
 | **Failed** | ❌ | ❌ | ❌ | ❌ | - |
 
+`InTransit` có thể chuyển thẳng sang `Delivered`; trạng thái `AtHub` không bắt buộc. Chỉ chấp nhận đúng tên trạng thái (không phân biệt hoa thường), không chấp nhận giá trị số. Bưu gửi ở `Delivered` hoặc `Failed` không thể cập nhật tiếp.
+
 ## Chạy Client
 
 ### Operator Client

@@ -38,9 +38,15 @@ Thông tin cần quản lý:
 
 Mỗi lần cập nhật được lưu thành một sự kiện hành trình để phục vụ tra cứu lịch sử. Các trạng thái tối thiểu:
 
-`Created` → `InTransit` → `AtHub` → `Delivered`
+| Từ trạng thái | Các trạng thái tiếp theo hợp lệ |
+|---|---|
+| `Created` | `InTransit`, `Failed` |
+| `InTransit` | `AtHub`, `Delivered`, `Failed` |
+| `AtHub` | `InTransit`, `Delivered`, `Failed` |
+| `Delivered` | Không có (trạng thái cuối) |
+| `Failed` | Không có (trạng thái cuối) |
 
-`Failed` là trạng thái kết thúc thay thế khi giao hàng thất bại.
+`InTransit` có thể chuyển trực tiếp sang `Delivered`; đi qua `AtHub` không bắt buộc. `Failed` là trạng thái kết thúc thay thế khi giao hàng thất bại.
 
 ## 5. Mở rộng (làm sau, không bắt buộc)
 
