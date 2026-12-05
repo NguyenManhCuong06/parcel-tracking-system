@@ -89,14 +89,14 @@ POSTGRES_PASSWORD=replace-with-a-local-password
 RABBITMQ_PASSWORD=replace-with-a-different-local-password
 ```
 
-Khi chạy hai console client trực tiếp, URL mặc định là `http://localhost:8080` (Tracking API) và `http://localhost:8081` (Notification Service). Có thể ghi đè bằng biến môi trường `TRACKING_API_URL` và `NOTIFICATION_URL`.
+Các cổng host mặc định trong `.env.example` là PostgreSQL `5432`, RabbitMQ `5672` (Management UI `15672`), Tracking API `8080` và Notification Service `8081`. Các cổng host này lần lượt cấu hình qua `POSTGRES_HOST_PORT`, `RABBITMQ_HOST_PORT`, `TRACKING_API_PORT` và `NOTIFICATION_SERVICE_PORT`; nếu đổi trong `.env`, dùng cổng mới khi kết nối từ máy host. Hai client chạy riêng bằng `dotnet run`, không chạy trong Docker Compose. Operator Client đọc `TRACKING_API_URL` (mặc định `http://localhost:8080`); Customer Client đọc thêm `NOTIFICATION_URL` (mặc định `http://localhost:8081`).
 
 ## Build và chạy
 
 ### Cách 1: Docker Compose (khuyến nghị)
 
 ```bash
-# Build và chạy tất cả services
+# Build và chạy PostgreSQL, RabbitMQ, Tracking API và Notification Service
 docker compose up --build
 
 # Chạy ở background
@@ -106,28 +106,45 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
+Docker Compose chỉ khởi chạy bốn service: PostgreSQL, RabbitMQ, Tracking API và Notification Service. Operator Client và Customer Client không thuộc Compose; chạy riêng theo hướng dẫn bên dưới.
+
 ### Cách 2: Chạy trực tiếp (Development)
 
-Các lệnh `dotnet run` không tự đọc file `.env`. Hãy nạp các biến trong `.env` vào môi trường của terminal trước khi chạy service; đặt `ConnectionStrings__Default` từ cấu hình PostgreSQL và các khóa `RabbitMQ__Host`, `RabbitMQ__Port`, `RabbitMQ__Username`, `RabbitMQ__Password` cho Notification Service.
+Các lệnh `dotnet run` không tự đọc file `.env`. Khởi chạy PostgreSQL và RabbitMQ bằng Compose, sau đó cấu hình biến môi trường trong từng terminal PowerShell. Dùng `localhost` khi kết nối từ máy host (không dùng tên service `postgres`/`rabbitmq` vốn chỉ dùng trong Compose). Thay các cổng `5432`/`5672` trong ví dụ bằng `POSTGRES_HOST_PORT`/`RABBITMQ_HOST_PORT` nếu đã đổi trong `.env`; thay mật khẩu mẫu bằng các giá trị đã đặt trong `.env`.
 
-```bash
+```powershell
 # Terminal 1: PostgreSQL + RabbitMQ
 docker compose up -d postgres rabbitmq
 
 # Terminal 2: Tracking API
+# Từ thư mục gốc repo:
 cd src/Tracking.Api
-dotnet run
+$env:ConnectionStrings__Default = "Host=localhost;Port=5432;Database=parcel_tracking;Username=parcel_app;Password=replace-with-a-local-password"
+$env:RABBITMQ_HOST = "localhost"
+$env:RABBITMQ_PORT = "5672"
+$env:RABBITMQ_USERNAME = "parcel_app"
+$env:RABBITMQ_PASSWORD = "replace-with-a-different-local-password"
+$env:ASPNETCORE_URLS = "http://localhost:8080"
+dotnet run --no-launch-profile
 
 # Terminal 3: Notification Service
 cd src/Notification.Service
-dotnet run
+$env:RabbitMQ__Host = "localhost"
+$env:RabbitMQ__Port = "5672"
+$env:RabbitMQ__Username = "parcel_app"
+$env:RabbitMQ__Password = "replace-with-a-different-local-password"
+$env:ASPNETCORE_URLS = "http://localhost:8081"
+dotnet run --no-launch-profile
 
 # Terminal 4: Operator Client
 cd src/Operator.Client
+$env:TRACKING_API_URL = "http://localhost:8080"
 dotnet run
 
 # Terminal 5: Customer Client
 cd src/Customer.Client
+$env:TRACKING_API_URL = "http://localhost:8080"
+$env:NOTIFICATION_URL = "http://localhost:8081"
 dotnet run
 ```
 
@@ -286,7 +303,3 @@ dotnet build
 # Chạy tests (khi có)
 dotnet test
 ```
-
-## License
-
-Dự án bài tập lớn môn Phát triển ứng dụng phân tán.
