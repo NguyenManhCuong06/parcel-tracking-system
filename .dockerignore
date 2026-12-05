@@ -1,0 +1,12 @@
+.env
+.env.*
+.git
+**/.git
+**/bin
+**/obj
+**/.vs
+**/log
+**/logs
+**/*.log
+*.md
+bao-cao-btl.md
