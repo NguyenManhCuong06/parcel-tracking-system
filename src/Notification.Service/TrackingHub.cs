@@ -1,8 +1,4 @@
 using Microsoft.AspNetCore.SignalR;
-using RabbitMQ.Client;
-using System.Text;
-using System.Text.Json;
-using Shared.Events;
 
 namespace Notification.Service;
 

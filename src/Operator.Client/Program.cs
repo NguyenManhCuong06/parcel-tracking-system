@@ -149,7 +149,7 @@ static async Task ViewHistoryAsync(HttpClient client)
         var response = await client.GetFromJsonAsync<List<ShipmentEventResponse>>($"/shipments/{trackingCode}/history");
         if (response is null || response.Count == 0)
         {
-            Console.WriteLine("\nKh q lịch sử.");
+            Console.WriteLine("\nKhông có lịch sử.");
             return;
         }
 
