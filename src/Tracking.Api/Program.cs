@@ -137,14 +137,14 @@ app.MapPost("/shipments/{trackingCode}/events", async (string trackingCode, Upda
         return Results.BadRequest(new { error = ex.Message });
     }
 
-    if (!ShipmentStatusValidator.IsValidTransition(shipment.CurrentStatus, newStatus))
-    {
-        return Results.BadRequest(new { error = $"Invalid status transition from {shipment.CurrentStatus} to {newStatus}" });
-    }
-
     if (ShipmentStatusValidator.IsTerminal(shipment.CurrentStatus))
     {
         return Results.BadRequest(new { error = $"Cannot update shipment in terminal state {shipment.CurrentStatus}" });
+    }
+
+    if (!ShipmentStatusValidator.IsValidTransition(shipment.CurrentStatus, newStatus))
+    {
+        return Results.BadRequest(new { error = $"Invalid status transition from {shipment.CurrentStatus} to {newStatus}" });
     }
 
     var previousStatus = shipment.CurrentStatus;
