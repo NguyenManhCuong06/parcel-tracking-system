@@ -17,6 +17,8 @@ Operator Client → Tracking API → Database → RabbitMQ → Notification Serv
 - **Notification Service** nhận sự kiện và gửi cập nhật thời gian thực đến Customer Client qua SignalR. Service này **không có cơ sở dữ liệu riêng**.
 - **Customer Client** tra cứu trạng thái/lịch sử qua Tracking API và nhận thông báo thời gian thực từ Notification Service.
 
+Operator Client và Customer Client có thể chạy độc lập trên host bằng `dotnet run`, hoặc chạy như các service tương tác trong Docker Compose profile `clients` bằng `docker compose run --rm operator-client` và `docker compose run --rm customer-client`. Profile này không được bật khi chạy `docker compose up` thông thường. Client trong Compose kết nối Tracking API và Notification Service bằng service name cùng cổng container; client trên host dùng URL `localhost` và host port đã cấu hình.
+
 ## 3. API tối thiểu
 
 | Method | Endpoint | Chức năng |

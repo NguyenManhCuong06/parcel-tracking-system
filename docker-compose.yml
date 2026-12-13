@@ -92,6 +92,38 @@ services:
     networks:
       - parcel_network
 
+  operator-client:
+    profiles:
+      - clients
+    build:
+      context: .
+      dockerfile: src/Operator.Client/Dockerfile
+    stdin_open: true
+    tty: true
+    environment:
+      TRACKING_API_URL: "${TRACKING_API_DOCKER_URL:-http://tracking-api:8080}"
+    depends_on:
+      - tracking-api
+    networks:
+      - parcel_network
+
+  customer-client:
+    profiles:
+      - clients
+    build:
+      context: .
+      dockerfile: src/Customer.Client/Dockerfile
+    stdin_open: true
+    tty: true
+    environment:
+      TRACKING_API_URL: "${TRACKING_API_DOCKER_URL:-http://tracking-api:8080}"
+      NOTIFICATION_URL: "${NOTIFICATION_DOCKER_URL:-http://notification-service:8081}"
+    depends_on:
+      - tracking-api
+      - notification-service
+    networks:
+      - parcel_network
+
 volumes:
   postgres_data:
   rabbitmq_data:

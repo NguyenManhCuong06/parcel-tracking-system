@@ -117,7 +117,7 @@ Các cổng host mặc định trong `.env.example` là PostgreSQL `5432`, Rabbi
 | Tracking API | `TRACKING_API_PORT` | `TRACKING_API_CONTAINER_PORT` | `http://localhost:8080` |
 | Notification Service | `NOTIFICATION_SERVICE_PORT` | `NOTIFICATION_SERVICE_CONTAINER_PORT` | `http://localhost:8081` |
 
-Hai client chạy riêng bằng `dotnet run`, không chạy trong Docker Compose. Operator Client đọc `TRACKING_API_URL` (mặc định `http://localhost:8080`); Customer Client đọc thêm `NOTIFICATION_URL` (mặc định `http://localhost:8081`). Nếu đổi các host port của API hoặc Notification Service trong `.env`, cập nhật đồng thời các URL client tương ứng; client chạy trên host kết nối `localhost` qua cổng host, còn các service trong Compose dùng hostname service và cổng container.
+Operator Client và Customer Client có thể chạy bằng Compose profile `clients` hoặc chạy trực tiếp bằng `dotnet run`. Compose profile dùng `TRACKING_API_DOCKER_URL` (`http://tracking-api:8080`) và `NOTIFICATION_DOCKER_URL` (`http://notification-service:8081`) để kết nối qua service name; chạy client trên host thì dùng `TRACKING_API_URL` (`http://localhost:8080`) và `NOTIFICATION_URL` (`http://localhost:8081`). Nếu đổi host port, cập nhật URL client host tương ứng trong `.env`; URL nội bộ Compose dùng cổng container.
 
 ## Build và chạy
 
@@ -134,7 +134,14 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-Docker Compose chỉ khởi chạy bốn service: PostgreSQL, RabbitMQ, Tracking API và Notification Service. Operator Client và Customer Client không thuộc Compose; chạy riêng theo hướng dẫn bên dưới.
+Lệnh `docker compose up` khởi chạy PostgreSQL, RabbitMQ, Tracking API và Notification Service. Hai client thuộc profile `clients`, nên không được khởi chạy trong lệnh `up` thông thường. Chạy một client tương tác bằng:
+
+```bash
+docker compose run --rm customer-client
+docker compose run --rm operator-client
+```
+
+Compose tự khởi chạy các service phụ thuộc và kết nối client bằng service name. Có thể chạy từng client trực tiếp trên host bằng `dotnet run` theo hướng dẫn bên dưới.
 
 ### Cách 2: Chạy trực tiếp (Development)
 
