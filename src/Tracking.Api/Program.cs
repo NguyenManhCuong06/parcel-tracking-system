@@ -16,6 +16,13 @@ var rabbitUser = builder.Configuration["RABBITMQ_USERNAME"]
     ?? throw new InvalidOperationException("RABBITMQ_USERNAME must be configured.");
 var rabbitPass = builder.Configuration["RABBITMQ_PASSWORD"]
     ?? throw new InvalidOperationException("RABBITMQ_PASSWORD must be configured.");
+var publishMaxRetries = int.Parse(builder.Configuration["TRACKING_PUBLISH_MAX_RETRIES"] ?? "8");
+var publishMaxDelaySeconds = int.Parse(builder.Configuration["TRACKING_PUBLISH_MAX_DELAY_SECONDS"] ?? "30");
+
+if (publishMaxRetries < 0)
+    throw new InvalidOperationException("TRACKING_PUBLISH_MAX_RETRIES must be a non-negative integer.");
+if (publishMaxDelaySeconds <= 0)
+    throw new InvalidOperationException("TRACKING_PUBLISH_MAX_DELAY_SECONDS must be a positive integer.");
 
 builder.Services.AddDbContext<TrackingDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
@@ -226,7 +233,6 @@ static string GenerateTrackingCode()
 
 async Task PublishEventAsync(Guid shipmentId, string trackingCode, string previousStatus, string newStatus, string location, string? description, long sequence)
 {
-    const int maxAttempts = 5;
     var factory = new ConnectionFactory
     {
         HostName = rabbitHost,
@@ -235,7 +241,7 @@ async Task PublishEventAsync(Guid shipmentId, string trackingCode, string previo
         Password = rabbitPass
     };
 
-    for (var attempt = 1; attempt <= maxAttempts; attempt++)
+    for (var retryCount = 0; ; retryCount++)
     {
         try
         {
@@ -272,14 +278,15 @@ async Task PublishEventAsync(Guid shipmentId, string trackingCode, string previo
         }
         catch (Exception ex)
         {
-            if (attempt == maxAttempts)
+            if (retryCount >= publishMaxRetries)
             {
-                Console.WriteLine($"[ERROR] Failed to publish event for {trackingCode} after {attempt} attempts: {ex.Message}");
+                Console.WriteLine($"[ERROR] Abandoning event publish for {trackingCode} after {retryCount} retries: {ex.Message}");
                 return;
             }
 
-            var delaySeconds = Math.Min(Math.Pow(2, attempt), 30);
-            Console.WriteLine($"[WARN] RabbitMQ publish attempt {attempt} failed for {trackingCode}; retrying in {delaySeconds}s: {ex.Message}");
+            var delaySeconds = Math.Min(Math.Pow(2, retryCount + 1), publishMaxDelaySeconds);
+            Console.WriteLine(
+                $"[WARN] RabbitMQ publish failed for {trackingCode}; retry {retryCount + 1}/{publishMaxRetries} in {delaySeconds}s: {ex.Message}");
             await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
         }
     }
