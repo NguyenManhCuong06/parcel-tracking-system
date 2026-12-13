@@ -207,7 +207,7 @@ curl -X POST http://localhost:8080/shipments \
 Response:
 ```json
 {
-  "trackingCode": "PKG-20261128-A1B2C3D4",
+  "trackingCode": "<trackingCode nhận được từ response>",
   "status": "Created",
   "currentLocation": "123 Đường ABC, Quận 1, TP.HCM",
   "createdAt": "2026-11-28T10:00:00Z",
@@ -216,10 +216,28 @@ Response:
 }
 ```
 
-#### Cập nhật trạng thái
+Dùng `trackingCode` trong response tạo bưu gửi cho các lệnh tiếp theo:
 
 ```bash
-curl -X POST http://localhost:8080/shipments/PKG-20261128-A1B2C3D4/events \
+TRACKING_CODE="<dán trackingCode từ response vào đây>"
+```
+
+#### Cập nhật trạng thái: Created → InTransit
+
+```bash
+curl -X POST "http://localhost:8080/shipments/${TRACKING_CODE}/events" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "location": "Trên đường đến hub TP.HCM",
+    "status": "InTransit",
+    "description": "Bưu gửi đang được vận chuyển"
+  }'
+```
+
+#### Cập nhật trạng thái: InTransit → AtHub
+
+```bash
+curl -X POST "http://localhost:8080/shipments/${TRACKING_CODE}/events" \
   -H "Content-Type: application/json" \
   -d '{
     "location": "Hub TP.HCM",
@@ -228,16 +246,28 @@ curl -X POST http://localhost:8080/shipments/PKG-20261128-A1B2C3D4/events \
   }'
 ```
 
+#### Cập nhật trạng thái: AtHub → Delivered
+
+```bash
+curl -X POST "http://localhost:8080/shipments/${TRACKING_CODE}/events" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "location": "Địa chỉ người nhận",
+    "status": "Delivered",
+    "description": "Đã giao cho người nhận"
+  }'
+```
+
 #### Tra cứu trạng thái
 
 ```bash
-curl http://localhost:8080/shipments/PKG-20261128-A1B2C3D4
+curl "http://localhost:8080/shipments/${TRACKING_CODE}"
 ```
 
 #### Tra cứu lịch sử
 
 ```bash
-curl http://localhost:8080/shipments/PKG-20261128-A1B2C3D4/history
+curl "http://localhost:8080/shipments/${TRACKING_CODE}/history"
 ```
 
 ## Trạng thái bưu gửi
