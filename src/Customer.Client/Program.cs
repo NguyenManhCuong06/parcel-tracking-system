@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.SignalR.Client;
 using Shared.Dtos;
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -15,6 +16,8 @@ var hubConnection = new HubConnectionBuilder()
     .WithUrl($"{notificationUrl}/trackinghub")
     .WithAutomaticReconnect()
     .Build();
+var trackedCodes = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+var subscriptionLock = new SemaphoreSlim(1, 1);
 
 hubConnection.On<JsonElement>("ShipmentUpdate", (update) =>
 {
@@ -27,7 +30,56 @@ hubConnection.On<JsonElement>("ShipmentUpdate", (update) =>
     Console.WriteLine($"\n[REALTIME] {trackingCode} -> {status} tại {location} ({timestamp:HH:mm:ss}, seq={sequence})");
 });
 
-await hubConnection.StartAsync();
+hubConnection.Reconnecting += error =>
+{
+    Console.WriteLine($"[WARN] Mất kết nối Notification Service; đang kết nối lại: {error?.Message ?? "connection interrupted"}");
+    return Task.CompletedTask;
+};
+
+hubConnection.Reconnected += async connectionId =>
+{
+    Console.WriteLine($"[INFO] Đã kết nối lại Notification Service (connectionId={connectionId}); đang đăng ký lại mã theo dõi.");
+    await subscriptionLock.WaitAsync();
+    try
+    {
+        foreach (var trackingCode in trackedCodes.Keys)
+        {
+            try
+            {
+                await hubConnection.InvokeAsync("SubscribeTrackingCode", trackingCode);
+                Console.WriteLine($"[INFO] Đã đăng ký lại theo dõi realtime cho {trackingCode}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ERROR] Không thể đăng ký lại mã {trackingCode}: {ex.Message}");
+            }
+        }
+    }
+    finally
+    {
+        subscriptionLock.Release();
+    }
+};
+
+var initialConnectionAttempt = 0;
+while (hubConnection.State != HubConnectionState.Connected)
+{
+    try
+    {
+        await hubConnection.StartAsync();
+    }
+    catch (HttpRequestException ex)
+    {
+        initialConnectionAttempt++;
+        var delaySeconds = Math.Min(Math.Pow(2, initialConnectionAttempt - 1), 30);
+        Console.WriteLine(
+            $"[WARN] Chưa kết nối được Notification Service (lần thử {initialConnectionAttempt}): {ex.Message}");
+        Console.WriteLine($"[INFO] Đang chờ {delaySeconds}s trước khi thử kết nối lại...");
+        await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+        continue;
+    }
+}
+
 Console.WriteLine($"[INFO] Đã kết nối Notification Service tại {notificationUrl}");
 
 while (true)
@@ -50,7 +102,7 @@ while (true)
             await ViewHistoryAsync(httpClient);
             break;
         case "3":
-            await SubscribeRealtimeAsync(hubConnection);
+            await SubscribeRealtimeAsync(hubConnection, trackedCodes, subscriptionLock);
             break;
         case "0":
             await hubConnection.StopAsync();
@@ -116,13 +168,39 @@ static async Task ViewHistoryAsync(HttpClient client)
     }
 }
 
-static async Task SubscribeRealtimeAsync(HubConnection connection)
+static async Task SubscribeRealtimeAsync(
+    HubConnection connection,
+    ConcurrentDictionary<string, byte> trackedCodes,
+    SemaphoreSlim subscriptionLock)
 {
     Console.Write("Mã theo dõi để nhận thông báo realtime: ");
     var trackingCode = Console.ReadLine() ?? "";
 
-    await connection.InvokeAsync("SubscribeTrackingCode", trackingCode);
-    Console.WriteLine($"[INFO] Đã đăng ký theo dõi realtime cho {trackingCode}");
+    if (string.IsNullOrWhiteSpace(trackingCode))
+    {
+        Console.WriteLine("[ERROR] Mã theo dõi không được để trống.");
+        return;
+    }
+
+    await subscriptionLock.WaitAsync();
+    try
+    {
+        trackedCodes.TryAdd(trackingCode, 0);
+        if (connection.State == HubConnectionState.Connected)
+        {
+            await connection.InvokeAsync("SubscribeTrackingCode", trackingCode);
+            Console.WriteLine($"[INFO] Đã đăng ký theo dõi realtime cho {trackingCode}");
+        }
+        else
+        {
+            Console.WriteLine($"[INFO] Đã lưu mã {trackingCode}; sẽ đăng ký theo dõi khi kết nối được khôi phục.");
+        }
+    }
+    finally
+    {
+        subscriptionLock.Release();
+    }
+
     Console.WriteLine("[INFO] Nhấn Enter để tiếp tục...");
     Console.ReadLine();
 }
