@@ -101,10 +101,15 @@ Mở `.env`, thay các giá trị password mẫu bằng mật khẩu riêng dùn
 ```env
 POSTGRES_PASSWORD=replace-with-a-local-password
 RABBITMQ_PASSWORD=replace-with-a-different-local-password
+RABBITMQ_EXCHANGE=shipment.events
+RABBITMQ_QUEUE=notification.shipment.events
+RABBITMQ_ROUTING_KEY=shipment.status.changed
 TRACKING_PUBLISH_MAX_DELAY_SECONDS=30
 ```
 
 Tracking API lưu shipment, lịch sử và sự kiện outbox trong cùng transaction. Background worker publish lần lượt theo thứ tự outbox và chỉ đánh dấu event đã gửi sau publisher confirmation từ RabbitMQ. Khi publish lỗi, worker tiếp tục thử lại không giới hạn với exponential backoff; `TRACKING_PUBLISH_MAX_DELAY_SECONDS` đặt thời gian chờ tối đa giữa các lần thử (mặc định 30 giây). Khi chạy trực tiếp, đặt biến này trong environment của process Tracking API.
+
+Topology RabbitMQ dùng chung cho Tracking API và Notification Service được cấu hình bằng `RABBITMQ_EXCHANGE`, `RABBITMQ_QUEUE` và `RABBITMQ_ROUTING_KEY`; mặc định lần lượt là `shipment.events`, `notification.shipment.events` và `shipment.status.changed`. Hai client đọc URL từ `TRACKING_API_URL` và `NOTIFICATION_URL`; nếu thiếu biến, client in thông báo và dùng mặc định `http://localhost:8080` hoặc `http://localhost:8081`. Compose truyền URL Docker nội bộ từ `TRACKING_API_DOCKER_URL` và `NOTIFICATION_DOCKER_URL`.
 
 Các cổng host mặc định trong `.env.example` là PostgreSQL `5432`, RabbitMQ `5672` (Management UI `15672`), Tracking API `8080` và Notification Service `8081`. Compose ánh xạ các cổng host sang cổng trong container như sau:
 

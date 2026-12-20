@@ -17,6 +17,9 @@ public class Worker : BackgroundService
     private readonly int _rabbitPort;
     private readonly string _rabbitUser;
     private readonly string _rabbitPass;
+    private readonly string _exchange;
+    private readonly string _queue;
+    private readonly string _routingKey;
     private int _retryCount;
 
     public Worker(ILogger<Worker> logger, IServiceProvider serviceProvider, IConfiguration config)
@@ -31,6 +34,9 @@ public class Worker : BackgroundService
             ?? throw new InvalidOperationException("RabbitMQ:Username must be configured.");
         _rabbitPass = config["RabbitMQ:Password"]
             ?? throw new InvalidOperationException("RabbitMQ:Password must be configured.");
+        _exchange = GetTopologyValue(config, "RABBITMQ_EXCHANGE", "shipment.events");
+        _queue = GetTopologyValue(config, "RABBITMQ_QUEUE", "notification.shipment.events");
+        _routingKey = GetTopologyValue(config, "RABBITMQ_ROUTING_KEY", "shipment.status.changed");
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -68,9 +74,9 @@ public class Worker : BackgroundService
         _connection = await factory.CreateConnectionAsync(stoppingToken);
         _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
-        await _channel.ExchangeDeclareAsync("shipment.events", ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
-        await _channel.QueueDeclareAsync("notification.shipment.events", durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
-        await _channel.QueueBindAsync("notification.shipment.events", "shipment.events", "shipment.status.changed", cancellationToken: stoppingToken);
+        await _channel.ExchangeDeclareAsync(_exchange, ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
+        await _channel.QueueDeclareAsync(_queue, durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
+        await _channel.QueueBindAsync(_queue, _exchange, _routingKey, cancellationToken: stoppingToken);
         await _channel.BasicQosAsync(0, 1, false, cancellationToken: stoppingToken);
 
         _logger.LogInformation("[INFO] Connected to RabbitMQ. Waiting for messages...");
@@ -105,7 +111,7 @@ public class Worker : BackgroundService
             }
         };
 
-        await _channel.BasicConsumeAsync("notification.shipment.events", false, consumer, stoppingToken);
+        await _channel.BasicConsumeAsync(_queue, false, consumer, stoppingToken);
 
         await Task.Delay(Timeout.Infinite, stoppingToken);
     }
@@ -134,5 +140,11 @@ public class Worker : BackgroundService
         _channel?.Dispose();
         _connection?.Dispose();
         await base.StopAsync(cancellationToken);
+    }
+
+    private static string GetTopologyValue(IConfiguration config, string key, string defaultValue)
+    {
+        var value = config[key];
+        return string.IsNullOrWhiteSpace(value) ? defaultValue : value;
     }
 }

@@ -13,6 +13,9 @@ public sealed class ShipmentOutboxPublisher : BackgroundService
     private readonly int _rabbitPort;
     private readonly string _rabbitUser;
     private readonly string _rabbitPassword;
+    private readonly string _exchange;
+    private readonly string _queue;
+    private readonly string _routingKey;
     private readonly int _maxDelaySeconds;
     private long? _retryingMessageId;
     private int _attempt;
@@ -32,6 +35,9 @@ public sealed class ShipmentOutboxPublisher : BackgroundService
             ?? throw new InvalidOperationException("RABBITMQ_USERNAME must be configured.");
         _rabbitPassword = configuration["RABBITMQ_PASSWORD"]
             ?? throw new InvalidOperationException("RABBITMQ_PASSWORD must be configured.");
+        _exchange = GetTopologyValue(configuration, "RABBITMQ_EXCHANGE", "shipment.events");
+        _queue = GetTopologyValue(configuration, "RABBITMQ_QUEUE", "notification.shipment.events");
+        _routingKey = GetTopologyValue(configuration, "RABBITMQ_ROUTING_KEY", "shipment.status.changed");
         _maxDelaySeconds = int.Parse(configuration["TRACKING_PUBLISH_MAX_DELAY_SECONDS"] ?? "30");
         if (_maxDelaySeconds <= 0)
             throw new InvalidOperationException("TRACKING_PUBLISH_MAX_DELAY_SECONDS must be a positive integer.");
@@ -137,25 +143,31 @@ public sealed class ShipmentOutboxPublisher : BackgroundService
                 publisherConfirmationTrackingEnabled: true),
             stoppingToken);
 
-        await channel.ExchangeDeclareAsync("shipment.events", ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
+        await channel.ExchangeDeclareAsync(_exchange, ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
         await channel.QueueDeclareAsync(
-            "notification.shipment.events",
+            _queue,
             durable: true,
             exclusive: false,
             autoDelete: false,
             cancellationToken: stoppingToken);
         await channel.QueueBindAsync(
-            "notification.shipment.events",
-            "shipment.events",
-            "shipment.status.changed",
+            _queue,
+            _exchange,
+            _routingKey,
             cancellationToken: stoppingToken);
 
         var body = Encoding.UTF8.GetBytes(eventJson);
         await channel.BasicPublishAsync(
-            "shipment.events",
-            "shipment.status.changed",
+            _exchange,
+            _routingKey,
             mandatory: true,
             body,
             stoppingToken);
+    }
+
+    private static string GetTopologyValue(IConfiguration configuration, string key, string defaultValue)
+    {
+        var value = configuration[key];
+        return string.IsNullOrWhiteSpace(value) ? defaultValue : value;
     }
 }

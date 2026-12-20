@@ -6,7 +6,10 @@ Console.WriteLine("=== Operator Client - Parcel Tracking System ===");
 Console.WriteLine();
 
 var httpClient = new HttpClient();
-var baseUrl = Environment.GetEnvironmentVariable("TRACKING_API_URL") ?? "http://localhost:8080";
+var configuredBaseUrl = Environment.GetEnvironmentVariable("TRACKING_API_URL");
+var baseUrl = string.IsNullOrWhiteSpace(configuredBaseUrl) ? "http://localhost:8080" : configuredBaseUrl;
+if (string.IsNullOrWhiteSpace(configuredBaseUrl))
+    Console.WriteLine($"[INFO] TRACKING_API_URL is not set; using default {baseUrl}");
 httpClient.BaseAddress = new Uri(baseUrl);
 
 while (true)

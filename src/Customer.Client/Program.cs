@@ -8,8 +8,15 @@ Console.WriteLine("=== Customer Client - Parcel Tracking System ===");
 Console.WriteLine();
 
 var httpClient = new HttpClient();
-var baseUrl = Environment.GetEnvironmentVariable("TRACKING_API_URL") ?? "http://localhost:8080";
-var notificationUrl = Environment.GetEnvironmentVariable("NOTIFICATION_URL") ?? "http://localhost:8081";
+var configuredBaseUrl = Environment.GetEnvironmentVariable("TRACKING_API_URL");
+var baseUrl = string.IsNullOrWhiteSpace(configuredBaseUrl) ? "http://localhost:8080" : configuredBaseUrl;
+if (string.IsNullOrWhiteSpace(configuredBaseUrl))
+    Console.WriteLine($"[INFO] TRACKING_API_URL is not set; using default {baseUrl}");
+
+var configuredNotificationUrl = Environment.GetEnvironmentVariable("NOTIFICATION_URL");
+var notificationUrl = string.IsNullOrWhiteSpace(configuredNotificationUrl) ? "http://localhost:8081" : configuredNotificationUrl;
+if (string.IsNullOrWhiteSpace(configuredNotificationUrl))
+    Console.WriteLine($"[INFO] NOTIFICATION_URL is not set; using default {notificationUrl}");
 httpClient.BaseAddress = new Uri(baseUrl);
 
 var hubConnection = new HubConnectionBuilder()
