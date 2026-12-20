@@ -278,7 +278,7 @@ static async Task InitializeDatabaseAsync(IServiceProvider services, ILogger log
             logger.LogInformation("Tracking database initialized successfully");
             return;
         }
-        catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+        catch (Exception ex) when (IsTransientDatabaseException(ex))
         {
             var delaySeconds = Math.Min(Math.Pow(2, attempt - 1), maxDelaySeconds);
             logger.LogWarning(
@@ -288,5 +288,14 @@ static async Task InitializeDatabaseAsync(IServiceProvider services, ILogger log
                 delaySeconds);
             await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
         }
+    }
+
+    static bool IsTransientDatabaseException(Exception exception)
+    {
+        if (exception is NpgsqlException or TimeoutException)
+            return true;
+
+        return exception.InnerException is not null &&
+            IsTransientDatabaseException(exception.InnerException);
     }
 }
