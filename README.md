@@ -355,7 +355,7 @@ docker compose start rabbitmq
 
 - **Đảm bảo phát sự kiện:** Outbox lưu bền vững cùng transaction với shipment và lịch sử; worker publish tuần tự, chờ RabbitMQ publisher confirmation, rồi mới đánh dấu event đã gửi. Lỗi publish được retry không giới hạn với backoff tối đa cấu hình bởi `TRACKING_PUBLISH_MAX_DELAY_SECONDS`. Cơ chế đảm bảo gửi ít nhất một lần; nếu tiến trình dừng sau khi broker xác nhận nhưng trước khi cập nhật outbox, event có thể được gửi trùng. Consumer hiện chưa idempotent.
 - **Lỗi xử lý notification:** Notification Service ACK sau khi deserialize không lỗi và xử lý SignalR hoàn tất; deserialize ra `null` cũng được ACK. Group không có client vẫn được xem là gửi thành công và ACK. Nếu xử lý ném lỗi, service chờ 1 giây rồi NACK với `requeue: true`. Retry không giới hạn nên lỗi kéo dài có thể tạo redelivery liên tục; chưa có DLQ.
-- **Schema database:** API hiện gọi `EnsureCreated` khi khởi động; chưa có migration/versioning schema.
+- **Schema database:** API gọi `EnsureCreated` khi khởi động và retry có exponential backoff (tối đa 30 giây) nếu PostgreSQL chưa sẵn sàng; tiến trình không thoát và chỉ bắt đầu phục vụ sau khi khởi tạo schema thành công. Chưa có migration/versioning schema.
 - **Bảo vệ API:** Các endpoint hiện không yêu cầu xác thực hoặc phân quyền.
 - **Tự động kiểm thử:** Chưa có test project; hiện có thể xác minh build bằng `dotnet build` và kiểm tra luồng thủ công qua client/API.
 - **Khả năng chống xử lý lặp và truy vết:** Chưa có idempotent consumer hoặc correlation ID.

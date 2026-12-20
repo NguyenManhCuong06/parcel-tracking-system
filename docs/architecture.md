@@ -12,7 +12,7 @@ Operator Client → Tracking API → Database (shipment + history + outbox) → 
 
 - **Operator Client** gửi yêu cầu tạo bưu gửi hoặc cập nhật trạng thái qua REST.
 - **Tracking API** xử lý bốn API tối thiểu, lưu bưu gửi, lịch sử sự kiện và outbox trong cơ sở dữ liệu. Một background worker đọc outbox theo thứ tự tạo và publish tuần tự lên RabbitMQ, chờ publisher confirmation rồi mới đánh dấu event đã gửi.
-- **Database** lưu dữ liệu bưu gửi, lịch sử hành trình và outbox trong cùng cơ sở dữ liệu của Tracking API. Shipment, lịch sử và outbox event được ghi trong cùng transaction.
+- **Database** lưu dữ liệu bưu gửi, lịch sử hành trình và outbox trong cùng cơ sở dữ liệu của Tracking API. Shipment, lịch sử và outbox event được ghi trong cùng transaction. Khi PostgreSQL chưa sẵn sàng lúc khởi động, Tracking API retry khởi tạo schema với exponential backoff và tiếp tục chạy sau khi kết nối được.
 - **RabbitMQ** chuyển sự kiện thay đổi trạng thái đến Notification Service.
 - **Notification Service** nhận sự kiện và gửi cập nhật thời gian thực đến Customer Client qua SignalR. Service này **không có cơ sở dữ liệu riêng**.
 - **Customer Client** tra cứu trạng thái/lịch sử qua Tracking API và nhận thông báo thời gian thực từ Notification Service.
