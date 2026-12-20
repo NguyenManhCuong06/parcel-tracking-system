@@ -7,12 +7,12 @@ Hệ thống ghi nhận bưu gửi và lịch sử trạng thái, cho phép khá
 ## 2. Thành phần và luồng xử lý
 
 ```text
-Operator Client → Tracking API → Database → RabbitMQ → Notification Service → Customer Client
+Operator Client → Tracking API → Database (shipment + history + outbox) → RabbitMQ → Notification Service → Customer Client
 ```
 
 - **Operator Client** gửi yêu cầu tạo bưu gửi hoặc cập nhật trạng thái qua REST.
-- **Tracking API** xử lý bốn API tối thiểu, lưu bưu gửi và lịch sử sự kiện vào cơ sở dữ liệu; khi trạng thái thay đổi, phát sự kiện lên RabbitMQ.
-- **Database** lưu dữ liệu bưu gửi và lịch sử hành trình. Đây là cơ sở dữ liệu của Tracking API.
+- **Tracking API** xử lý bốn API tối thiểu, lưu bưu gửi, lịch sử sự kiện và outbox trong cơ sở dữ liệu. Một background worker đọc outbox theo thứ tự tạo và publish tuần tự lên RabbitMQ, chờ publisher confirmation rồi mới đánh dấu event đã gửi.
+- **Database** lưu dữ liệu bưu gửi, lịch sử hành trình và outbox trong cùng cơ sở dữ liệu của Tracking API. Shipment, lịch sử và outbox event được ghi trong cùng transaction.
 - **RabbitMQ** chuyển sự kiện thay đổi trạng thái đến Notification Service.
 - **Notification Service** nhận sự kiện và gửi cập nhật thời gian thực đến Customer Client qua SignalR. Service này **không có cơ sở dữ liệu riêng**.
 - **Customer Client** tra cứu trạng thái/lịch sử qua Tracking API và nhận thông báo thời gian thực từ Notification Service.
@@ -49,6 +49,8 @@ Mỗi lần cập nhật được lưu thành một sự kiện hành trình đ�
 | `Failed` | Không có (trạng thái cuối) |
 
 `InTransit` có thể chuyển trực tiếp sang `Delivered`; đi qua `AtHub` không bắt buộc. `Failed` là trạng thái kết thúc thay thế khi giao hàng thất bại.
+
+Outbox worker retry không giới hạn khi RabbitMQ không khả dụng, dùng exponential backoff bị giới hạn bởi `TRACKING_PUBLISH_MAX_DELAY_SECONDS`. Event chưa xác nhận vẫn được giữ lại qua lần khởi động lại API hoặc RabbitMQ. Việc publish là **at-least-once**: nếu broker đã xác nhận nhưng API dừng trước khi ghi nhận đã gửi, event có thể được phát lại; consumer cần idempotent để xử lý trùng an toàn.
 
 ## 5. Mở rộng (làm sau, không bắt buộc)
 

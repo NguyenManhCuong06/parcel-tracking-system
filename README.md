@@ -101,11 +101,10 @@ Mở `.env`, thay các giá trị password mẫu bằng mật khẩu riêng dùn
 ```env
 POSTGRES_PASSWORD=replace-with-a-local-password
 RABBITMQ_PASSWORD=replace-with-a-different-local-password
-TRACKING_PUBLISH_MAX_RETRIES=8
 TRACKING_PUBLISH_MAX_DELAY_SECONDS=30
 ```
 
-Tracking API mặc định thử lại publish tối đa 8 lần sau lần gửi đầu tiên, với thời gian chờ tăng dần và tối đa 30 giây giữa các lần thử. Tổng thời gian chờ tối đa mặc định là 150 giây. Có thể đổi `TRACKING_PUBLISH_MAX_RETRIES` (số lần retry, số nguyên không âm) và `TRACKING_PUBLISH_MAX_DELAY_SECONDS` (giây chờ tối đa, số nguyên dương) trong environment của process Tracking API. Khi chạy trực tiếp, đặt các biến này trong terminal khởi chạy API; Compose hiện dùng các giá trị mặc định.
+Tracking API lưu shipment, lịch sử và sự kiện outbox trong cùng transaction. Background worker publish lần lượt theo thứ tự outbox và chỉ đánh dấu event đã gửi sau publisher confirmation từ RabbitMQ. Khi publish lỗi, worker tiếp tục thử lại không giới hạn với exponential backoff; `TRACKING_PUBLISH_MAX_DELAY_SECONDS` đặt thời gian chờ tối đa giữa các lần thử (mặc định 30 giây). Khi chạy trực tiếp, đặt biến này trong environment của process Tracking API.
 
 Các cổng host mặc định trong `.env.example` là PostgreSQL `5432`, RabbitMQ `5672` (Management UI `15672`), Tracking API `8080` và Notification Service `8081`. Compose ánh xạ các cổng host sang cổng trong container như sau:
 
@@ -354,7 +353,7 @@ docker compose start rabbitmq
 
 ## Hạn chế và nội dung đề xuất
 
-- **Đảm bảo phát sự kiện:** Tracking API lưu database trước rồi publish bất đồng bộ; mặc định thử lại tối đa 8 lần sau lần gửi đầu tiên, với backoff tối đa 30 giây và tổng thời gian chờ tối đa 150 giây. Có thể cấu hình qua `TRACKING_PUBLISH_MAX_RETRIES` và `TRACKING_PUBLISH_MAX_DELAY_SECONDS`. Nếu RabbitMQ không khả dụng hết thời gian retry, dữ liệu vẫn được lưu nhưng event có thể mất; chưa có outbox.
+- **Đảm bảo phát sự kiện:** Outbox lưu bền vững cùng transaction với shipment và lịch sử; worker publish tuần tự, chờ RabbitMQ publisher confirmation, rồi mới đánh dấu event đã gửi. Lỗi publish được retry không giới hạn với backoff tối đa cấu hình bởi `TRACKING_PUBLISH_MAX_DELAY_SECONDS`. Cơ chế đảm bảo gửi ít nhất một lần; nếu tiến trình dừng sau khi broker xác nhận nhưng trước khi cập nhật outbox, event có thể được gửi trùng. Consumer hiện chưa idempotent.
 - **Lỗi xử lý notification:** Notification Service ACK sau khi deserialize không lỗi và xử lý SignalR hoàn tất; deserialize ra `null` cũng được ACK. Group không có client vẫn được xem là gửi thành công và ACK. Nếu xử lý ném lỗi, service chờ 1 giây rồi NACK với `requeue: true`. Retry không giới hạn nên lỗi kéo dài có thể tạo redelivery liên tục; chưa có DLQ.
 - **Schema database:** API hiện gọi `EnsureCreated` khi khởi động; chưa có migration/versioning schema.
 - **Bảo vệ API:** Các endpoint hiện không yêu cầu xác thực hoặc phân quyền.

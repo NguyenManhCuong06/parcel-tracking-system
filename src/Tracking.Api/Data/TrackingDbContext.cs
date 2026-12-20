@@ -9,6 +9,7 @@ public class TrackingDbContext : DbContext
 
     public DbSet<Shipment> Shipments => Set<Shipment>();
     public DbSet<ShipmentEvent> ShipmentEvents => Set<ShipmentEvent>();
+    public DbSet<TrackingOutboxMessage> TrackingOutboxMessages => Set<TrackingOutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -31,6 +32,17 @@ public class TrackingDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.ShipmentId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TrackingOutboxMessage>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Property(e => e.TrackingCode).IsRequired().HasMaxLength(32);
+            entity.Property(e => e.EventJson).IsRequired();
+            entity.HasIndex(e => e.EventId).IsUnique();
+            entity.HasIndex(e => new { e.ShipmentId, e.Sequence }).IsUnique();
+            entity.HasIndex(e => new { e.PublishedAt, e.Id });
         });
     }
 }
